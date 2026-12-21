@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the Typer CLI (serve, doctor, clean, smoke)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from clinicalgpt.cli import _build_serve_settings, app
+
+runner = CliRunner()
+
+
+def test_cli_serve_refuses_debug_on_non_loopback() -> None:
+    res = runner.invoke(app, ["serve", "--host", "0.0.0.0", "--debug"])  # noqa: S104
+    assert res.exit_code == 2
+    assert "non-loopback" in res.output.lower()
+
+
+def test_cli_serve_aligns_loopback_origins_for_custom_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CLINICALGPT_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("CLINICALGPT_ALLOWED_HOSTS", raising=False)
+    settings = _build_serve_settings(host="127.0.0.1", port=8001, debug=False)
+    assert "http://127.0.0.1:8001" in settings.security.allowed_origins
+    assert "http://localhost:8001" in settings.security.allowed_origins
+    assert "127.0.0.1" in settings.security.allowed_hosts
+
+
+def test_cli_doctor_redacts_hf_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLINICALGPT_HF_TOKEN", "hf_super_secret_should_never_print")
+    res = runner.invoke(app, ["doctor", "--no-check-endpoints"])
+    assert res.exit_code == 0
+    assert "hf_super_secret_should_never_print" not in res.output
+    assert "redacted" in res.output
+
+
+def test_cli_clean_dry_run_only_targets_project_local(tmp_path: Path) -> None:
+    cache_dir = tmp_path / ".pytest_cache"
+    cache_dir.mkdir()
+    keep_file = tmp_path / "keep.txt"
+    keep_file.write_text("do not delete")
+
+    res_dry = runner.invoke(app, ["clean", "--dry-run", "--root", str(tmp_path)])
+    assert res_dry.exit_code == 0
+    assert cache_dir.exists()
+    assert "would remove" in res_dry.output
+
+    res_rm = runner.invoke(app, ["clean", "--no-dry-run", "--root", str(tmp_path)])
+    assert res_rm.exit_code == 0
+    assert not cache_dir.exists()
+    assert keep_file.exists()
+
+
+def test_cli_smoke_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLINICALGPT_EXECUTION_MODE", "mock")
+    res = runner.invoke(app, ["smoke"])
+    assert res.exit_code == 0
+    assert "llm_ready: True" in res.output
