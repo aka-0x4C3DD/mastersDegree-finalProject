@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Pure-Python upload magic-byte validation, decompression guards, and private temp storage."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
+
+from clinicalgpt.config.settings import UploadConfig
+from clinicalgpt.security.logging import get_logger
+
+logger = get_logger("security.uploads")
+
+_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+_CORE_EXTENSIONS: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".json": "application/json",
+}
+
+_OFFICE_EXTENSIONS: dict[str, str] = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_JPEG_MAGIC = b"\xff\xd8\xff"
+_PDF_MAGIC = b"%PDF-"
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
+class UploadValidationError(ValueError):
+    """Raised when an uploaded file fails size, MIME, magic-byte, or structural validation."""
+
+
+@dataclass(frozen=True)
+class ValidatedUpload:
+    """Result of validating an untrusted file upload."""
+
+    safe_filename: str
+    extension: str
+    mime_type: str
+    size_bytes: int
+    data: bytes
+    image_dimensions: tuple[int, int] | None = None
+
+
+def sanitize_filename(filename: str) -> str:
+    """Strip directories and unsafe characters from user-supplied filenames."""
+    base = Path(filename or "upload").name
+    cleaned = _SAFE_NAME_RE.sub("_", base).strip("._")
+    if not cleaned:
+        cleaned = "upload"
+    return cleaned[:128]
+
+
+def _looks_like_text(data: bytes) -> bool:
+    if b"\x00" in data[:4096]:
+        return False
+    try:
+        data.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def _check_json_depth(value: object, max_depth: int, _depth: int = 0) -> None:
+    if _depth > max_depth:
+        raise UploadValidationError(f"JSON nesting exceeds maximum depth of {max_depth}")
+    if isinstance(value, dict):
+        for child in value.values():
+            _check_json_depth(child, max_depth, _depth + 1)
+    elif isinstance(value, list):
+        for child in value:
+            _check_json_depth(child, max_depth, _depth + 1)
+
+
+def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
+    old_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = max_pixels
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            width, height = img.size
+            if width <= 0 or height <= 0:
+                raise UploadValidationError("Invalid image dimensions")
+            if width * height > max_pixels:
+                raise UploadValidationError(
+                    f"Image pixel count {width * height} exceeds cap {max_pixels}"
+                )
+            img.verify()
+            return width, height
+    except Image.DecompressionBombError as exc:
+        raise UploadValidationError("Image rejected as potential decompression bomb") from exc
+    except UploadValidationError:
+        raise
+    except Exception as exc:
+        raise UploadValidationError("Uploaded image could not be verified") from exc
+    finally:
+        Image.MAX_IMAGE_PIXELS = old_limit
+
+
+def _validate_office_zip(data: bytes, ext: str, max_uncompressed_bytes: int) -> None:
+    if not data.startswith(_ZIP_MAGIC):
+        raise UploadValidationError(f"File extension {ext} does not match Office ZIP magic bytes")
+    required_prefix = {".docx": "word/", ".pptx": "ppt/", ".xlsx": "xl/"}[ext]
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            if "[Content_Types].xml" not in names or not any(
+                n.startswith(required_prefix) for n in names
+            ):
+                raise UploadValidationError(f"Archive structure does not match {ext}")
+            total_uncompressed = sum(info.file_size for info in zf.infolist())
+            if total_uncompressed > max_uncompressed_bytes:
+                raise UploadValidationError("Office archive uncompressed size exceeds safety limit")
+    except zipfile.BadZipFile as exc:
+        raise UploadValidationError("Corrupted Office archive") from exc
+
+
+def validate_upload(
+    filename: str,
+    data: bytes,
+    *,
+    config: UploadConfig | None = None,
+    declared_content_type: str | None = None,
+    allow_office: bool = False,
+) -> ValidatedUpload:
+    """Validate upload size, extension, magic bytes, image pixels, and JSON depth."""
+    cfg = config or UploadConfig()
+    if not data:
+        raise UploadValidationError("Uploaded file is empty")
+    if len(data) > cfg.max_bytes:
+        raise UploadValidationError(
+            f"Uploaded file size {len(data)} exceeds maximum {cfg.max_bytes} bytes"
+        )
+
+    safe_name = sanitize_filename(filename)
+    ext = Path(safe_name).suffix.lower()
+    allowed_map = dict(_CORE_EXTENSIONS)
+    if allow_office:
+        allowed_map.update(_OFFICE_EXTENSIONS)
+
+    if ext not in allowed_map:
+        raise UploadValidationError(f"Unsupported file extension {ext!r}")
+
+    expected_mime = allowed_map[ext]
+    if declared_content_type:
+        declared = declared_content_type.split(";", 1)[0].strip().lower()
+        compatible = {expected_mime, "application/octet-stream"}
+        if ext in {".jpg", ".jpeg"}:
+            compatible.add("image/jpg")
+        if ext == ".csv":
+            compatible.update({"text/plain", "application/vnd.ms-excel"})
+        if declared and declared not in compatible:
+            raise UploadValidationError(
+                f"Declared Content-Type {declared!r} mismatches extension {ext!r}"
+            )
+
+    dimensions: tuple[int, int] | None = None
+    if ext == ".pdf":
+        if not data.startswith(_PDF_MAGIC):
+            raise UploadValidationError("File content does not match PDF magic bytes")
+    elif ext == ".png":
+        if not data.startswith(_PNG_MAGIC):
+            raise UploadValidationError("File content does not match PNG magic bytes")
+        dimensions = _validate_image(data, cfg.max_image_pixels)
+    elif ext in {".jpg", ".jpeg"}:
+        if not data.startswith(_JPEG_MAGIC):
+            raise UploadValidationError("File content does not match JPEG magic bytes")
+        dimensions = _validate_image(data, cfg.max_image_pixels)
+    elif ext in {".txt", ".csv"}:
+        if not _looks_like_text(data):
+            raise UploadValidationError(f"File content is not valid UTF-8 text for {ext}")
+    elif ext == ".json":
+        if not _looks_like_text(data):
+            raise UploadValidationError("JSON upload is not valid UTF-8")
+        try:
+            parsed = json.loads(data.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise UploadValidationError("Uploaded JSON is malformed") from exc
+        _check_json_depth(parsed, cfg.max_json_depth)
+    elif ext in _OFFICE_EXTENSIONS:
+        _validate_office_zip(data, ext, max_uncompressed_bytes=cfg.max_bytes * 10)
+
+    return ValidatedUpload(
+        safe_filename=safe_name,
+        extension=ext,
+        mime_type=expected_mime,
+        size_bytes=len(data),
+        data=data,
+        image_dimensions=dimensions,
+    )
+
+
+@contextmanager
+def private_temp_dir(prefix: str = "clinicalgpt_") -> Iterator[Path]:
+    """Create a 0o700 temporary directory and log any cleanup failures."""
+    tmp_path = Path(tempfile.mkdtemp(prefix=prefix))
+    os.chmod(tmp_path, 0o700)
+    try:
+        yield tmp_path
+    finally:
+        try:
+            shutil.rmtree(tmp_path)
+        except OSError as exc:
+            logger.error(
+                "temp_dir_cleanup_failed",
+                extra={"error_type": type(exc).__name__},
+            )
+
+
+def write_private_temp_file(directory: Path, suffix: str, data: bytes) -> Path:
+    """Write bytes to a 0o600 file inside directory using validated extension."""
+    fd, raw_path = tempfile.mkstemp(dir=directory, suffix=suffix)
+    path = Path(raw_path)
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except Exception:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as unlink_exc:
+            logger.error(
+                "temp_file_cleanup_failed",
+                extra={"error_type": type(unlink_exc).__name__},
+            )
+        raise
+    return path

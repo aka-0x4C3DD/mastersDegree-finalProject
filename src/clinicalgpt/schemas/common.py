@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Shared base schema types and clinical safety banner models."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TimestampedModel(BaseModel):
+    """Base model with UTC timestamp."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class SafetyBanner(BaseModel):
+    """Persistent clinical disclaimer and emergency escalation payload."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    disclaimer: str
+    is_emergency_red_flag: bool = False
+    red_flag_categories: list[str] = Field(default_factory=list)
+    emergency_guidance: str | None = None
+    requires_ocr_verification: bool = False
+    ocr_verification_notice: str | None = None
+    remote_mode_warning: str | None = None

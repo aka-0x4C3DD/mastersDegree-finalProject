@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Security tests verifying PHI/token redaction in structured JSON log output."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from clinicalgpt.security.logging import (
+    PHIRedactionFilter,
+    RedactingJsonFormatter,
+    set_request_id,
+)
+
+
+def test_structured_json_logger_redacts_secrets_and_phi() -> None:
+    formatter = RedactingJsonFormatter()
+    filt = PHIRedactionFilter()
+    set_request_id("req-opaque-123")
+
+    record = logging.LogRecord(
+        name="clinicalgpt.test",
+        level=logging.INFO,
+        pathname="x.py",
+        lineno=1,
+        msg=(
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig "
+            "hf_AbCdEfGhIjKlMnOpQrStUv "
+            "email=patient.alice@example.org "
+            "ssn=123-45-6789 MRN: 987654 phone=555-123-4567"
+        ),
+        args=(),
+        exc_info=None,
+    )
+    record.route = "/api/v1/chat"
+    record.status = 200
+    record.secret_extra_field = "must_not_appear"  # not allowlisted
+
+    assert filt.filter(record) is True
+    rendered = formatter.format(record)
+    parsed = json.loads(rendered)
+
+    assert parsed["request_id"] == "req-opaque-123"
+    assert parsed["route"] == "/api/v1/chat"
+    assert parsed["status"] == 200
+    assert "secret_extra_field" not in parsed
+
+    for leaked in (
+        "eyJhbGciOiJIUzI1NiJ9",
+        "hf_AbCdEfGhIjKlMnOpQrStUv",
+        "patient.alice@example.org",
+        "123-45-6789",
+        "987654",
+        "555-123-4567",
+    ):
+        assert leaked not in rendered
+
+    set_request_id(None)

@@ -1,0 +1,349 @@
+# SPDX-License-Identifier: Apache-2.0
+"""SSRF-safe outbound HTTPS client with strict allowlist, IP pinning, and caps."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import socket
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+import httpx
+
+from clinicalgpt.config.defaults import DEFAULT_ALLOWED_EGRESS_HOSTS
+from clinicalgpt.security.logging import get_logger
+from clinicalgpt.security.rate_limit import BoundedRateLimiter
+
+logger = get_logger("security.egress")
+
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_IPV4_ZERO_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+_IPV4_BENCHMARK = ipaddress.ip_network("198.18.0.0/15")
+_IPV6_ULA = ipaddress.ip_network("fc00::/7")
+_IPV6_LINK_LOCAL = ipaddress.ip_network("fe80::/10")
+_IPV6_DOCS = ipaddress.ip_network("2001:db8::/32")
+
+ResolverFn = Callable[[str, int], list[str]]
+
+
+class EgressError(RuntimeError):
+    """Raised when an outbound request violates SSRF, timeout, size, or circuit policy."""
+
+
+def _is_forbidden_ip(ip_str: str) -> bool:
+    """Return True for loopback, private, link-local, CGNAT, multicast, reserved, or mapped IPv4."""
+    try:
+        addr = ipaddress.ip_address(ip_str.strip("[]"))
+    except ValueError:
+        return True
+
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return _is_forbidden_ip(str(addr.ipv4_mapped))
+        if addr in _IPV6_ULA or addr in _IPV6_LINK_LOCAL or addr in _IPV6_DOCS:
+            return True
+    else:
+        if addr in _CGNAT_NETWORK or addr in _IPV4_ZERO_NETWORK or addr in _IPV4_BENCHMARK:
+            return True
+
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    )
+
+
+def _is_ip_literal(hostname: str) -> bool:
+    try:
+        ipaddress.ip_address(hostname.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _matches_allowlist(hostname: str, allowed_hosts: Sequence[str]) -> bool:
+    host = hostname.lower().rstrip(".")
+    for raw_entry in allowed_hosts:
+        entry = raw_entry.strip().lower().rstrip(".")
+        if not entry:
+            continue
+        if entry.startswith("."):
+            suffix = entry[1:]
+            if host == suffix or host.endswith(f".{suffix}"):
+                return True
+        elif host == entry:
+            return True
+    return False
+
+
+def validate_egress_url(
+    url: str,
+    *,
+    allowed_hosts: Sequence[str] = DEFAULT_ALLOWED_EGRESS_HOSTS,
+    allow_insecure_loopback_http: bool = False,
+) -> tuple[str, int, str]:
+    """Validate URL scheme, port, userinfo, IP literals, and hostname allowlist.
+
+    Returns (normalized_hostname, port, scheme).
+    """
+    if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
+        raise EgressError("Invalid outbound URL")
+
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if parts.username is not None or parts.password is not None:
+        raise EgressError("Outbound URLs with embedded userinfo are prohibited")
+
+    hostname = parts.hostname
+    if not hostname:
+        raise EgressError("Outbound URL missing hostname")
+    hostname_lower = hostname.lower().rstrip(".")
+
+    if (
+        allow_insecure_loopback_http
+        and scheme == "http"
+        and hostname_lower in {"127.0.0.1", "localhost", "::1"}
+    ):
+        port = parts.port or 80
+        return hostname_lower, port, scheme
+
+    if scheme != "https":
+        raise EgressError(f"Only https:// egress is permitted, got scheme {scheme!r}")
+
+    if parts.port not in (None, 443):
+        raise EgressError(f"Only TCP port 443 is permitted for egress, got {parts.port!r}")
+
+    if _is_ip_literal(hostname_lower):
+        raise EgressError("Direct IP-literal egress URLs are prohibited")
+
+    if not _matches_allowlist(hostname_lower, allowed_hosts):
+        raise EgressError(f"Hostname {hostname_lower!r} is not in the egress allowlist")
+
+    return hostname_lower, 443, scheme
+
+
+def _default_resolver(hostname: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    ips: list[str] = []
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr and isinstance(sockaddr[0], str):
+            ip = sockaddr[0]
+            if ip not in ips:
+                ips.append(ip)
+    return ips
+
+
+@dataclass
+class _CircuitState:
+    failures: int = 0
+    open_until: float = 0.0
+
+
+class SafeEgressClient:
+    """SSRF-safe async HTTP client with DNS IP verification, caps, and circuit breaker."""
+
+    def __init__(
+        self,
+        *,
+        allowed_hosts: Sequence[str] = DEFAULT_ALLOWED_EGRESS_HOSTS,
+        connect_timeout_s: float = 5.0,
+        read_timeout_s: float = 15.0,
+        max_response_bytes: int = 1_048_576,
+        per_host_rpm: int = 120,
+        circuit_breaker_failures: int = 5,
+        circuit_breaker_cooldown_s: float = 30.0,
+        user_agent: str = "ClinicalGPT/2.0 (+https://github.com/aka-0x4C3DD/mastersDegree-finalProject)",
+        transport: httpx.AsyncBaseTransport | None = None,
+        resolver: ResolverFn | None = None,
+        allow_insecure_loopback_http: bool = False,
+        pin_resolved_ip: bool = True,
+    ) -> None:
+        self._allowed_hosts = tuple(allowed_hosts)
+        self._max_response_bytes = max_response_bytes
+        self._user_agent = user_agent
+        self._resolver = resolver or _default_resolver
+        self._allow_insecure_loopback_http = allow_insecure_loopback_http
+        self._pin_resolved_ip = pin_resolved_ip and (transport is None)
+        self._rate_limiter = BoundedRateLimiter(max_requests=per_host_rpm, window_seconds=60.0)
+        self._cb_failures = circuit_breaker_failures
+        self._cb_cooldown_s = circuit_breaker_cooldown_s
+        self._circuits: dict[str, _CircuitState] = {}
+        self._timeout = httpx.Timeout(
+            connect=connect_timeout_s,
+            read=read_timeout_s,
+            write=read_timeout_s,
+            pool=connect_timeout_s,
+        )
+        self._client = httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=self._timeout,
+            transport=transport,
+            headers={"User-Agent": self._user_agent},
+            trust_env=False,
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def __aenter__(self) -> SafeEgressClient:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    def _check_circuit(self, host: str) -> None:
+        state = self._circuits.get(host)
+        if state and state.open_until > time.monotonic():
+            raise EgressError(f"Circuit breaker open for host {host!r}")
+
+    def _record_success(self, host: str) -> None:
+        self._circuits.pop(host, None)
+
+    def _record_failure(self, host: str) -> None:
+        state = self._circuits.setdefault(host, _CircuitState())
+        state.failures += 1
+        if state.failures >= self._cb_failures:
+            state.open_until = time.monotonic() + self._cb_cooldown_s
+
+    async def _resolve_and_verify(self, hostname: str, port: int, scheme: str) -> str:
+        if (
+            self._allow_insecure_loopback_http
+            and scheme == "http"
+            and hostname in {"127.0.0.1", "localhost", "::1"}
+        ):
+            return "127.0.0.1" if hostname == "localhost" else hostname
+
+        try:
+            ips = await asyncio.to_thread(self._resolver, hostname, port)
+        except OSError as exc:
+            raise EgressError(f"DNS resolution failed for {hostname!r}") from exc
+
+        if not ips:
+            raise EgressError(f"DNS resolution returned no addresses for {hostname!r}")
+
+        for ip in ips:
+            if _is_forbidden_ip(ip):
+                raise EgressError(f"Resolved address for {hostname!r} is in a prohibited range")
+        return ips[0]
+
+    def _build_pinned_url(self, url: str, resolved_ip: str, port: int) -> str:
+        parts = urlsplit(url)
+        host_literal = f"[{resolved_ip}]" if ":" in resolved_ip else resolved_ip
+        netloc = host_literal if port in (80, 443) else f"{host_literal}:{port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
+
+    async def request_bytes(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str | int] | None = None,
+        headers: dict[str, str] | None = None,
+        max_redirects: int = 0,
+    ) -> tuple[int, dict[str, str], bytes]:
+        """Perform an SSRF-checked request with strict redirect and response-size enforcement."""
+        current_url = url
+        current_params = params
+
+        for hop in range(max_redirects + 1):
+            hostname, port, scheme = validate_egress_url(
+                current_url,
+                allowed_hosts=self._allowed_hosts,
+                allow_insecure_loopback_http=self._allow_insecure_loopback_http,
+            )
+            self._check_circuit(hostname)
+
+            allowed, retry_after = self._rate_limiter.allow(hostname)
+            if not allowed:
+                raise EgressError(
+                    f"Rate limit exceeded for host {hostname!r} (retry in {retry_after:.1f}s)"
+                )
+
+            resolved_ip = await self._resolve_and_verify(hostname, port, scheme)
+            target_url = current_url
+            req_headers = {"User-Agent": self._user_agent}
+            if headers:
+                req_headers.update(headers)
+            extensions: dict[str, object] = {}
+
+            if self._pin_resolved_ip:
+                target_url = self._build_pinned_url(current_url, resolved_ip, port)
+                req_headers["Host"] = hostname
+                if scheme == "https":
+                    extensions["sni_hostname"] = hostname
+
+            try:
+                async with self._client.stream(
+                    method,
+                    target_url,
+                    params=current_params,
+                    headers=req_headers,
+                    extensions=extensions,
+                ) as response:
+                    if response.status_code in {301, 302, 303, 307, 308}:
+                        if hop >= max_redirects:
+                            raise EgressError("HTTP redirect blocked by egress policy")
+                        location = response.headers.get("location")
+                        if not location:
+                            raise EgressError("Redirect missing Location header")
+                        current_url = urljoin(current_url, location)
+                        current_params = None
+                        continue
+
+                    content_length = response.headers.get("content-length")
+                    if content_length is not None:
+                        try:
+                            if int(content_length) > self._max_response_bytes:
+                                raise EgressError("Outbound response exceeded Content-Length cap")
+                        except ValueError:
+                            pass
+
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > self._max_response_bytes:
+                            raise EgressError("Outbound response body exceeded maximum byte cap")
+                        chunks.append(chunk)
+
+                    if response.status_code >= 500:
+                        self._record_failure(hostname)
+                    else:
+                        self._record_success(hostname)
+                    resp_headers = {k.lower(): v for k, v in response.headers.items()}
+                    return response.status_code, resp_headers, b"".join(chunks)
+            except EgressError:
+                self._record_failure(hostname)
+                raise
+            except httpx.HTTPError as exc:
+                self._record_failure(hostname)
+                logger.warning(
+                    "egress_request_failed",
+                    extra={"host": hostname, "error_type": type(exc).__name__},
+                )
+                raise EgressError(f"Outbound HTTP request failed for {hostname!r}") from exc
+
+        raise EgressError("Maximum redirect hops exceeded")
+
+    async def get_bytes(
+        self,
+        url: str,
+        *,
+        params: dict[str, str | int] | None = None,
+        headers: dict[str, str] | None = None,
+        max_redirects: int = 0,
+    ) -> bytes:
+        status, _, body = await self.request_bytes(
+            "GET", url, params=params, headers=headers, max_redirects=max_redirects
+        )
+        if status >= 400:
+            raise EgressError(f"Outbound API returned HTTP {status}")
+        return body
