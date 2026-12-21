@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["main-alt"]
+    branches: ["main", "main-alt"]
   pull_request:
-    branches: ["main-alt"]
+    branches: ["main", "main-alt"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:

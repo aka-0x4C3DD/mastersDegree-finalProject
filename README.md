@@ -147,6 +147,7 @@ POST /api/v1/chat
 - **Privacy-first history** — ephemeral in-memory chat by default (zero `localStorage`, `sessionStorage`, or `IndexedDB` chat content). Optional SQLite persistence uses AES-256-GCM envelope encryption with HKDF-SHA256 per-user/record subkeys and key rotation (admin-enabled **and** user opted-in; disabled by default).
 - **Zero PHI in logs or default outbound requests** — structured JSON logging to `stdout` without queries, responses, OCR text, or filenames; `Cache-Control: no-store` on `/api/v1/*`; strict SSRF-safe HTTPS allowlist with IP pinning.
 - **Strict frontend CSP** — self-hosted assets only, DOMPurify sanitization, zero `unsafe-inline` / `unsafe-eval` for scripts.
+- **Container & base-image notes** — `Dockerfile` pins `python:3.13-slim-trixie` (Debian 13.8) and removes runtime `pip`/`ensurepip`; `container.yml` emits the CycloneDX SBOM even if Trivy fails on upstream OS advisories. See [docs/security-model.md](docs/security-model.md) for the vulnerability disposition table.
 
 Full threat model and controls: [docs/security-model.md](docs/security-model.md).
 

@@ -2,7 +2,7 @@ name: Container
 
 on:
   push:
-    branches: ["main-alt"]
+    branches: ["main", "main-alt"]
     paths:
       - "Dockerfile"
       - ".dockerignore"
@@ -14,7 +14,7 @@ on:
       - "src/**"
       - ".github/workflows/container.yml"
   pull_request:
-    branches: ["main-alt"]
+    branches: ["main", "main-alt"]
     paths:
       - "Dockerfile"
       - ".dockerignore"
@@ -68,10 +68,31 @@ jobs:
           docker run --rm --entrypoint python clinicalgpt:ci -c "
           import os, shutil, sys
           assert os.getuid() == 10001 and os.getgid() == 10001, (os.getuid(), os.getgid())
-          for tool in ('gcc', 'git', 'curl', 'wget', 'java', 'pdftoppm', 'tesseract'):
+          for tool in ('gcc', 'git', 'curl', 'wget', 'java', 'pdftoppm', 'tesseract', 'pip', 'pip3'):
               assert shutil.which(tool) is None, f'forbidden tool present: {tool}'
+          import pathlib
+          assert not pathlib.Path('/usr/local/lib/python3.13/ensurepip').exists(), 'ensurepip present'
+          assert not list(pathlib.Path('/usr/local/lib/python3.13/site-packages').glob('pip*')), 'pip present'
           print('Container hardening assertions passed')
           "
+
+      - name: Generate CycloneDX SBOM via Syft
+        if: ${{ !cancelled() }}
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: "clinicalgpt:ci"
+          format: "cyclonedx-json"
+          output-file: "clinicalgpt-sbom.cdx.json"
+          upload-artifact: false
+
+      - name: Upload CycloneDX SBOM artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clinicalgpt-cyclonedx-sbom
+          path: clinicalgpt-sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Scan image with Trivy (HIGH,CRITICAL)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -82,20 +103,3 @@ jobs:
           exit-code: "1"
           ignore-unfixed: false
           format: "table"
-
-      - name: Generate CycloneDX SBOM via Syft
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: "clinicalgpt:ci"
-          format: "cyclonedx-json"
-          output-file: "clinicalgpt-sbom.cdx.json"
-          upload-artifact: false
-
-      - name: Upload CycloneDX SBOM artifact
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: clinicalgpt-cyclonedx-sbom
-          path: clinicalgpt-sbom.cdx.json
-          retention-days: 30
-          if-no-files-found: warn
