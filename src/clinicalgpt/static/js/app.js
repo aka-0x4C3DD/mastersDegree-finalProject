@@ -26,6 +26,7 @@
     const SKIP_HIGHLIGHT_TAGS = new Set(['MARK', 'CODE', 'PRE', 'A', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT']);
 
     // Strictly ephemeral in-memory state (wiped on logout or 401).
+    let markedParser = null;
     const state = {
         auth: {
             authenticated: false,
@@ -232,6 +233,29 @@
         if (els.saveHistoryToggle) {
             els.saveHistoryToggle.checked = false;
         }
+        if (els.userInput) {
+            els.userInput.value = '';
+            resizeTextarea(els.userInput);
+        }
+        if (els.fileUploadInput) {
+            els.fileUploadInput.value = '';
+        }
+        if (els.uploadModalError) {
+            els.uploadModalError.textContent = '';
+            els.uploadModalError.classList.add('d-none');
+        }
+        if (els.userDisplayName) {
+            els.userDisplayName.textContent = '';
+        }
+        if (els.userRoles) {
+            els.userRoles.replaceChildren();
+        }
+        if (els.sidebar) {
+            els.sidebar.classList.remove('show');
+        }
+        setOptionsMenuOpen(false);
+        hideFileUploadModal();
+        state.capabilities = null;
         updateDocContextBar();
         hideEmergencyBanner();
         renderWelcomeMessage();
@@ -288,20 +312,34 @@
     }
 
     function configureMarked() {
-        if (window.marked && typeof window.marked.setOptions === 'function') {
-            window.marked.setOptions({
+        if (!window.marked) {
+            markedParser = null;
+            return;
+        }
+        if (typeof window.marked.Marked === 'function') {
+            markedParser = new window.marked.Marked({
                 breaks: true,
                 gfm: true,
             });
+        } else if (typeof window.marked.parse === 'function') {
+            markedParser = window.marked;
         }
     }
 
     function safeUrl(rawUrl) {
-        if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+        if (typeof rawUrl !== 'string') {
+            return null;
+        }
+        const trimmed = rawUrl.trim();
+        if (!trimmed) {
+            return null;
+        }
+        // Explicitly reject non-http(s) schemes and protocol-relative URLs.
+        if (trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
             return null;
         }
         try {
-            const parsed = new URL(rawUrl.trim(), window.location.origin);
+            const parsed = new URL(trimmed, window.location.origin);
             if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
                 return parsed.href;
             }
@@ -327,14 +365,11 @@
             }
         });
 
-        const forbiddenNodes = container.querySelectorAll('img, iframe, object, embed, form, style, script, input, button');
+        const forbiddenNodes = container.querySelectorAll(
+            'svg, math, img, iframe, object, embed, form, style, script, input, button, select, textarea, link, meta, base'
+        );
         forbiddenNodes.forEach((node) => {
-            if (node.tagName === 'IMG') {
-                node.removeAttribute('src');
-                node.removeAttribute('srcset');
-            } else {
-                node.remove();
-            }
+            node.remove();
         });
 
         container.querySelectorAll('*').forEach((node) => {
@@ -349,15 +384,21 @@
 
     function renderSafeMarkdown(container, markdownText) {
         const text = typeof markdownText === 'string' ? markdownText : '';
-        if (!window.marked || typeof window.marked.parse !== 'function' || !window.DOMPurify || typeof window.DOMPurify.sanitize !== 'function') {
+        const parser = markedParser || window.marked;
+        if (!parser || typeof parser.parse !== 'function' || !window.DOMPurify || typeof window.DOMPurify.sanitize !== 'function') {
             container.textContent = text;
             return;
         }
-        const parsedHtml = window.marked.parse(text);
+        const parsedHtml = parser.parse(text);
         const cleanHtml = window.DOMPurify.sanitize(parsedHtml, {
             USE_PROFILES: { html: true },
-            FORBID_TAGS: ['script', 'iframe', 'style', 'object', 'embed', 'form'],
-            FORBID_ATTR: ['style'],
+            ALLOWED_URI_REGEXP: /^https?:\/\//i,
+            FORBID_TAGS: [
+                'script', 'iframe', 'style', 'object', 'embed', 'form',
+                'svg', 'math', 'img', 'input', 'button', 'select', 'textarea',
+                'link', 'meta', 'base',
+            ],
+            FORBID_ATTR: ['style', 'srcset', 'formaction', 'xlink:href'],
         });
         container.innerHTML = cleanHtml;
         sanitizeRenderedLinks(container);
@@ -489,6 +530,7 @@
                 }),
             });
             if (resp.status === 401) {
+                handleUnauthorized();
                 return [];
             }
             if (!resp.ok) {
@@ -888,45 +930,61 @@
         if (!response.body || typeof response.body.getReader !== 'function') {
             throw new Error('Streaming is not supported by this browser response.');
         }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
+        let reader = null;
+        try {
+            reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
 
-        while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) {
-                break;
-            }
-            buffer += decoder.decode(chunk.value, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() || '';
-
-            for (const block of blocks) {
-                if (!block.trim()) {
-                    continue;
+            while (true) {
+                const chunk = await reader.read();
+                if (chunk.done) {
+                    break;
                 }
-                let eventName = 'message';
-                const dataLines = [];
-                for (const line of block.split(/\r?\n/)) {
-                    if (line.startsWith(':')) {
+                buffer += decoder.decode(chunk.value, { stream: true });
+                const blocks = buffer.split(/\r?\n\r?\n/);
+                buffer = blocks.pop() || '';
+
+                for (const block of blocks) {
+                    if (!block.trim()) {
                         continue;
                     }
-                    if (line.startsWith('event:')) {
-                        eventName = line.slice(6).trim();
-                    } else if (line.startsWith('data:')) {
-                        dataLines.push(line.slice(5).trimStart());
+                    let eventName = 'message';
+                    const dataLines = [];
+                    for (const line of block.split(/\r?\n/)) {
+                        if (line.startsWith(':')) {
+                            continue;
+                        }
+                        if (line.startsWith('event:')) {
+                            eventName = line.slice(6).trim();
+                        } else if (line.startsWith('data:')) {
+                            dataLines.push(line.slice(5).trimStart());
+                        }
                     }
+                    if (dataLines.length === 0) {
+                        continue;
+                    }
+                    let payload;
+                    try {
+                        payload = JSON.parse(dataLines.join('\n'));
+                    } catch (_err) {
+                        continue;
+                    }
+                    handlers.onEvent(eventName, payload);
                 }
-                if (dataLines.length === 0) {
-                    continue;
-                }
-                let payload;
+            }
+        } finally {
+            if (reader) {
                 try {
-                    payload = JSON.parse(dataLines.join('\n'));
+                    await reader.cancel();
                 } catch (_err) {
-                    continue;
+                    // Reader already closed or aborted
                 }
-                handlers.onEvent(eventName, payload);
+                try {
+                    reader.releaseLock();
+                } catch (_err) {
+                    // Ignore release failure
+                }
             }
         }
     }
@@ -1582,8 +1640,15 @@
                     handleUnauthorized();
                     return;
                 }
-            } catch (_err) {
-                // Still clear in-memory view even if remote deletion reported error
+                if (!resp.ok && resp.status !== 404) {
+                    throw new Error(await readErrorMessage(resp));
+                }
+            } catch (err) {
+                appendErrorMessage(
+                    err && err.message ? String(err.message) : 'Failed to delete saved conversation on server.'
+                );
+                setStatus('Delete failed', true);
+                return;
             }
             await loadConversations();
         }

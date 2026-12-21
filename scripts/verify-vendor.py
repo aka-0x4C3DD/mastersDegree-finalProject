@@ -25,7 +25,11 @@ INLINE_STYLE_ATTR_RE = re.compile(r"\sstyle\s*=", re.I)
 INLINE_EVENT_ATTR_RE = re.compile(r"\son[a-z]+\s*=", re.I)
 SET_STYLE_ATTR_RE = re.compile(r"setAttribute\(\s*['\"]style['\"]", re.I)
 STORAGE_REF_RE = re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b", re.I)
+DANGEROUS_SINK_RE = re.compile(
+    r"\beval\s*\(|\bnew\s+Function\s*\(|\b(?:outerHTML|insertAdjacentHTML|document\.write)\b"
+)
 SRC_ATTR_RE = re.compile(r"\bsrc\s*=\s*['\"]([^'\"]+)['\"]", re.I)
+ASSET_ATTR_RE = re.compile(r"\b(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.I)
 FA_WEBFONT_REF_RE = re.compile(r"url\(\.\./webfonts/([^)?#]+)")
 
 
@@ -162,8 +166,22 @@ def verify_app_sources(errors: list[str]) -> None:
                     errors.append(f"External <script src> found in {rel}: {src_match.group(1)}")
                 if body.strip():
                     errors.append(f"Non-empty inline <script> body found in {rel}")
-        elif path.suffix == ".js" and SET_STYLE_ATTR_RE.search(text):
-            errors.append(f"setAttribute('style', ...) call found in {rel}")
+
+            for asset_ref in ASSET_ATTR_RE.findall(text):
+                if asset_ref.startswith(("vendor/", "css/", "js/")):
+                    errors.append(
+                        f"Unprefixed relative asset path in {rel} (use /static/): {asset_ref}"
+                    )
+                if asset_ref.startswith("/static/"):
+                    target_asset = STATIC_ROOT / asset_ref.removeprefix("/static/")
+                    if not target_asset.is_file():
+                        errors.append(f"Missing referenced static asset in {rel}: {asset_ref}")
+        elif path.suffix == ".js":
+            if SET_STYLE_ATTR_RE.search(text):
+                errors.append(f"setAttribute('style', ...) call found in {rel}")
+            sink_hits = DANGEROUS_SINK_RE.findall(text)
+            if sink_hits:
+                errors.append(f"Dangerous JS sink(s) in {rel}: {sorted(set(sink_hits))}")
 
     if LEGACY_STATIC_ROOT.exists():
         errors.append(
