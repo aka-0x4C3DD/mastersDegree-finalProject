@@ -203,7 +203,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
             request_id=get_request_id(),
         )
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=body.model_dump(),
         )
 

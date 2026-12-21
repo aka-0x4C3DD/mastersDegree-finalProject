@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import re
 from typing import Any
 
@@ -75,3 +76,14 @@ def build_tokenizer_kwargs(entry: ModelEntry, *, hf_token: str | None = None) ->
     if isinstance(hf_token, str) and hf_token.strip():
         kwargs["token"] = hf_token.strip()
     return kwargs
+
+
+def resolve_dtype_kwarg(model_cls: Any, dtype: object) -> dict[str, object]:
+    """Use `dtype` on transformers 5.x / >=4.56, falling back to `torch_dtype` on older 4.x."""
+    try:
+        params = inspect.signature(model_cls.from_pretrained).parameters
+    except (TypeError, ValueError):
+        return {"dtype": dtype}
+    if "dtype" in params:
+        return {"dtype": dtype}
+    return {"torch_dtype": dtype}

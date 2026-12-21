@@ -17,6 +17,7 @@ from clinicalgpt.providers.local_transformers.runtime import (
     build_tokenizer_kwargs,
     is_local_torch_installed,
     require_local_torch,
+    resolve_dtype_kwarg,
     validate_model_entry,
 )
 
@@ -107,7 +108,12 @@ class LocalDocumentOCRProvider:
         if self._processor is not None and self._model is not None:
             return self._processor, self._model
 
-        from transformers import AutoModelForVision2Seq, AutoProcessor
+        from transformers import AutoProcessor
+
+        try:
+            from transformers import AutoModelForImageTextToText as vlm_auto_cls
+        except ImportError:
+            from transformers import AutoModelForVision2Seq as vlm_auto_cls
 
         proc_kwargs = build_tokenizer_kwargs(self._entry, hf_token=self._hf_token)
         proc_kwargs.pop("revision", None)
@@ -121,7 +127,9 @@ class LocalDocumentOCRProvider:
         model_kwargs.pop("revision", None)
         model_kwargs.pop("trust_remote_code", None)
         model_kwargs.pop("use_safetensors", None)
-        model_kwargs["torch_dtype"] = resolve_torch_dtype(self._device_info)
+        model_kwargs.update(
+            resolve_dtype_kwarg(vlm_auto_cls, resolve_torch_dtype(self._device_info))
+        )
 
         self._processor = AutoProcessor.from_pretrained(
             self._entry.repo_id,
@@ -129,7 +137,7 @@ class LocalDocumentOCRProvider:
             trust_remote_code=False,
             **proc_kwargs,
         )
-        self._model = AutoModelForVision2Seq.from_pretrained(
+        self._model = vlm_auto_cls.from_pretrained(
             self._entry.repo_id,
             revision=self._entry.revision,
             trust_remote_code=False,

@@ -15,6 +15,7 @@ from clinicalgpt.providers.local_transformers.runtime import (
     build_tokenizer_kwargs,
     is_local_torch_installed,
     require_local_torch,
+    resolve_dtype_kwarg,
     validate_model_entry,
 )
 from clinicalgpt.schemas.chat import ChatMessage
@@ -57,7 +58,9 @@ class LocalTransformersLLMProvider:
         model_kwargs.pop("revision", None)
         model_kwargs.pop("trust_remote_code", None)
         model_kwargs.pop("use_safetensors", None)
-        model_kwargs["torch_dtype"] = resolve_torch_dtype(self._device_info)
+        model_kwargs.update(
+            resolve_dtype_kwarg(AutoModelForCausalLM, resolve_torch_dtype(self._device_info))
+        )
 
         self._tokenizer = AutoTokenizer.from_pretrained(
             self._entry.repo_id,

@@ -30,17 +30,20 @@ async def upload_document(
     max_bytes = settings.upload.max_bytes
     chunks: list[bytes] = []
     total = 0
-    while True:
-        chunk = await file.read(65_536)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Uploaded file exceeds maximum size of {max_bytes} bytes",
-            )
-        chunks.append(chunk)
+    try:
+        while True:
+            chunk = await file.read(65_536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"Uploaded file exceeds maximum size of {max_bytes} bytes",
+                )
+            chunks.append(chunk)
+    finally:
+        await file.close()
 
     raw_bytes = b"".join(chunks)
     try:
