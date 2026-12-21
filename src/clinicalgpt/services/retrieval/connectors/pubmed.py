@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: Apache-2.0
+"""NCBI E-utilities (PubMed) official API connector using SafeEgressClient and defusedxml."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import Sequence
+
+from defusedxml import ElementTree as DefusedET
+from pydantic import HttpUrl, TypeAdapter
+
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.security.egress import SafeEgressClient
+from clinicalgpt.security.logging import get_logger
+
+logger = get_logger("retrieval.pubmed")
+
+_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+_PMID_RE = re.compile(r"^\d{1,12}$")
+_URL_ADAPTER = TypeAdapter(HttpUrl)
+
+
+def _safe_url(raw: str) -> HttpUrl | None:
+    try:
+        return _URL_ADAPTER.validate_python(raw)
+    except Exception:
+        return None
+
+
+def _collapse_text(elem: object | None) -> str:
+    if elem is None:
+        return ""
+    itertext = getattr(elem, "itertext", None)
+    if not callable(itertext):
+        return ""
+    return " ".join("".join(itertext()).split())
+
+
+class PubMedConnector:
+    """NCBI Entrez E-utilities esearch + efetch connector respecting 3/10 rps policy."""
+
+    def __init__(
+        self,
+        egress: SafeEgressClient,
+        *,
+        tool: str = "ClinicalGPT",
+        email: str = "",
+        api_key: str | None = None,
+    ) -> None:
+        self._egress = egress
+        self._tool = tool
+        self._email = email
+        self._api_key = api_key.strip() if api_key and api_key.strip() else None
+        # NCBI rate guideline: 10 req/s with API key, 3 req/s without
+        self._min_interval_s = 0.1 if self._api_key else 0.34
+        self._last_call = 0.0
+        self._rate_lock = asyncio.Lock()
+
+    @property
+    def source_type(self) -> SourceType:
+        return SourceType.PUBMED
+
+    async def _throttle(self) -> None:
+        async with self._rate_lock:
+            now = time.monotonic()
+            wait = self._min_interval_s - (now - self._last_call)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_call = time.monotonic()
+
+    def _base_params(self) -> dict[str, str | int]:
+        params: dict[str, str | int] = {"tool": self._tool}
+        if self._email:
+            params["email"] = self._email
+        if self._api_key:
+            params["api_key"] = self._api_key
+        return params
+
+    async def search(
+        self,
+        keywords: Sequence[str],
+        *,
+        max_results: int = 5,
+    ) -> list[RetrievedPassage]:
+        term = " AND ".join(k.strip() for k in keywords if k.strip())
+        if not term:
+            return []
+
+        await self._throttle()
+        search_params = self._base_params()
+        search_params.update(
+            {
+                "db": "pubmed",
+                "term": term,
+                "retmode": "json",
+                "retmax": max(1, min(max_results, 20)),
+                "sort": "relevance",
+            }
+        )
+        raw_search = await self._egress.get_bytes(_ESEARCH_URL, params=search_params)
+        try:
+            payload = json.loads(raw_search.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            logger.warning("pubmed_esearch_invalid_json", extra={"provider": "pubmed"})
+            return []
+
+        raw_ids = payload.get("esearchresult", {}).get("idlist", [])
+        pmids = [str(pid) for pid in raw_ids if _PMID_RE.fullmatch(str(pid))]
+        if not pmids:
+            return []
+
+        await self._throttle()
+        fetch_params = self._base_params()
+        fetch_params.update(
+            {
+                "db": "pubmed",
+                "id": ",".join(pmids),
+                "retmode": "xml",
+                "rettype": "abstract",
+            }
+        )
+        raw_xml = await self._egress.get_bytes(_EFETCH_URL, params=fetch_params)
+        return self._parse_efetch_xml(raw_xml)
+
+    def _parse_efetch_xml(self, raw_xml: bytes) -> list[RetrievedPassage]:
+        try:
+            root = DefusedET.fromstring(raw_xml)
+        except Exception:
+            logger.warning("pubmed_efetch_invalid_xml", extra={"provider": "pubmed"})
+            return []
+
+        passages: list[RetrievedPassage] = []
+        for article in root.findall(".//PubmedArticle"):
+            pmid_elem = article.find(".//MedlineCitation/PMID")
+            pmid_text = _collapse_text(pmid_elem)
+            if not _PMID_RE.fullmatch(pmid_text):
+                continue
+
+            title = _collapse_text(article.find(".//ArticleTitle")) or f"PubMed {pmid_text}"
+            abstract_parts = [
+                _collapse_text(part) for part in article.findall(".//Abstract/AbstractText")
+            ]
+            abstract = " ".join(p for p in abstract_parts if p)
+            if not abstract:
+                continue
+
+            doi: str | None = None
+            for aid in article.findall(".//PubmedData/ArticleIdList/ArticleId"):
+                if aid.attrib.get("IdType") == "doi":
+                    candidate = _collapse_text(aid)
+                    if candidate:
+                        doi = candidate[:256]
+                        break
+
+            year: int | None = None
+            year_text = _collapse_text(article.find(".//JournalIssue/PubDate/Year"))
+            if year_text.isdigit():
+                parsed_year = int(year_text)
+                if 1800 <= parsed_year <= 2100:
+                    year = parsed_year
+
+            passages.append(
+                RetrievedPassage(
+                    id=f"PMID:{pmid_text}",
+                    title=title[:512],
+                    content=abstract[:20_000],
+                    source_type=SourceType.PUBMED,
+                    url=_safe_url(f"https://pubmed.ncbi.nlm.nih.gov/{pmid_text}/"),
+                    pmid=pmid_text,
+                    doi=doi,
+                    published_year=year,
+                )
+            )
+        return passages

@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Embedded LanceDB vector store with safe filter escaping and cosine ranking."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import lancedb
+from pydantic import HttpUrl, TypeAdapter
+
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.services.retrieval.vector_store.base import VectorRecord
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+_URL_ADAPTER = TypeAdapter(HttpUrl)
+
+
+def _safe_url(raw: str | None) -> HttpUrl | None:
+    if not raw:
+        return None
+    try:
+        return _URL_ADAPTER.validate_python(raw)
+    except Exception:
+        return None
+
+
+def _row_to_record(rec: VectorRecord) -> dict[str, Any]:
+    p = rec.passage
+    return {
+        "id": p.id,
+        "title": p.title,
+        "content": p.content,
+        "source_type": p.source_type.value,
+        "url": str(p.url) if p.url is not None else "",
+        "pmid": p.pmid or "",
+        "doi": p.doi or "",
+        "published_year": p.published_year or 0,
+        "vector": [float(v) for v in rec.vector],
+    }
+
+
+def _row_to_passage(row: dict[str, Any]) -> RetrievedPassage:
+    raw_dist = float(row.get("_distance", 0.0) or 0.0)
+    score = round(1.0 / (1.0 + max(0.0, raw_dist)), 6)
+    raw_year = int(row.get("published_year", 0) or 0)
+    raw_pmid = str(row.get("pmid", "") or "").strip()
+    raw_doi = str(row.get("doi", "") or "").strip()
+    return RetrievedPassage(
+        id=str(row["id"]),
+        title=str(row["title"]),
+        content=str(row["content"]),
+        source_type=SourceType(str(row["source_type"])),
+        url=_safe_url(str(row.get("url", "") or "")),
+        pmid=raw_pmid if raw_pmid else None,
+        doi=raw_doi if raw_doi else None,
+        score=score,
+        published_year=raw_year if 1800 <= raw_year <= 2100 else None,
+    )
+
+
+class LanceDBVectorStore:
+    """Persistent embedded LanceDB store supporting upsert, search, and delete."""
+
+    def __init__(self, path: Path | str, *, table_name: str = "passages") -> None:
+        self._path = Path(path)
+        self._table_name = table_name
+        self._db: Any = None
+        self._table: Any = None
+
+    def _connect_sync(self) -> Any:
+        if self._db is None:
+            self._path.mkdir(parents=True, exist_ok=True)
+            self._db = lancedb.connect(str(self._path))
+        return self._db
+
+    def _get_table_sync(self) -> Any | None:
+        db = self._connect_sync()
+        if self._table is not None:
+            return self._table
+        listed = db.list_tables()
+        names = getattr(listed, "tables", listed)
+        if self._table_name in list(names):
+            self._table = db.open_table(self._table_name)
+        return self._table
+
+    def _upsert_sync(self, records: Sequence[VectorRecord]) -> int:
+        if not records:
+            return 0
+        rows = [_row_to_record(rec) for rec in records]
+        db = self._connect_sync()
+        table = self._get_table_sync()
+        if table is None:
+            self._table = db.create_table(self._table_name, data=rows)
+            return len(rows)
+        # Delete existing matching IDs safely before adding updated rows
+        ids = [rec.passage.id for rec in records]
+        self._delete_sync(ids)
+        table.add(rows)
+        return len(rows)
+
+    def _search_sync(self, query_vector: Sequence[float], limit: int) -> list[RetrievedPassage]:
+        table = self._get_table_sync()
+        if table is None or limit <= 0:
+            return []
+        raw_rows = table.search(list(query_vector)).limit(limit).to_list()
+        return [_row_to_passage(row) for row in raw_rows]
+
+    def _delete_sync(self, ids: Sequence[str]) -> int:
+        table = self._get_table_sync()
+        if table is None or not ids:
+            return 0
+        safe_ids = [item_id for item_id in ids if _SAFE_ID_RE.fullmatch(item_id)]
+        if not safe_ids:
+            return 0
+        before = int(table.count_rows())
+        quoted = ", ".join(f"'{item_id}'" for item_id in safe_ids)
+        table.delete(f"id IN ({quoted})")
+        after = int(table.count_rows())
+        return max(0, before - after)
+
+    def _count_sync(self) -> int:
+        table = self._get_table_sync()
+        if table is None:
+            return 0
+        return int(table.count_rows())
+
+    async def upsert(self, records: Sequence[VectorRecord]) -> int:
+        return await asyncio.to_thread(self._upsert_sync, records)
+
+    async def search(
+        self,
+        query_vector: Sequence[float],
+        *,
+        limit: int = 5,
+    ) -> list[RetrievedPassage]:
+        return await asyncio.to_thread(self._search_sync, query_vector, limit)
+
+    async def delete_by_ids(self, ids: Sequence[str]) -> int:
+        return await asyncio.to_thread(self._delete_sync, ids)
+
+    async def count(self) -> int:
+        return await asyncio.to_thread(self._count_sync)
