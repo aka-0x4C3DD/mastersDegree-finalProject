@@ -1,30 +1,45 @@
-# Python virtual environment
+# Python virtual environments
+.venv/
 venv/
 env/
 ENV/
 
-# Python bytecode
+# Python bytecode & packaging
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-
-# Distribution / packaging
 dist/
 build/
 *.egg-info/
 
-# PyCharm files
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+.tox/
+.cache/
+
+# IDE & OS artifacts
 .idea/
-
-# VS Code files
 .vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.url
+!mastersDegree-finalYearProject.pptx.url
 
-# Client folder (deprecated Tkinter GUI)
-client/
-
-# Model files and weights (these can be large)
+# Model weights & Hugging Face caches (NEVER commit weights)
+*.safetensors
+*.gguf
 *.pt
 *.pth
 *.bin
@@ -34,59 +49,38 @@ client/
 models/
 model_data/
 saved_models/
+hf_cache/
 
-# Data files
-*.csv
-*.tsv
-*.sqlite
+# Local databases, vector stores & runtime data
 *.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+lancedb_data/
 data/
 datasets/
 processed_data/
 
-# Logs
+# Logs & temporary files
 logs/
 *.log
 *log.txt
-
-# Jupyter notebook checkpoints
-.ipynb_checkpoints/
-
-# Environment variables
-.env
-.env.local
-.env.development
-.env.test
-.env.production
-
-# Temporary files
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
 tmp/
 temp/
+.ipynb_checkpoints/
 
-# Plot outputs
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.svg
-*.pdf
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
 
-# Documentation
+# Frontend build scratch
+node_modules/
+
+# Docs build outputs
 docs/_build/
 
-# Coverage reports
-htmlcov/
-.tox/
-.coverage
-.coverage.*
-.cache
-coverage.xml
-*.cover
-
-# Local files
-0.26.0
+# Note: keep uv.lock tracked for reproducible, hash-verified installs!

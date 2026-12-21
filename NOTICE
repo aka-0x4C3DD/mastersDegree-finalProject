@@ -1,0 +1,25 @@
+ClinicalGPT (branch: main-alt)
+================================
+
+This repository uses mixed licensing to preserve original upstream rights while
+applying Apache-2.0 to newly developed code:
+
+1. Original project material (prior to main-alt modernization):
+   Released under Creative Commons Zero v1.0 Universal (CC0-1.0).
+   See LICENSE for full text.
+
+2. Newly developed application code on main-alt (`src/clinicalgpt/`, `tests/`,
+   modernization scripts, and configuration):
+   Licensed under the Apache License, Version 2.0 (SPDX: Apache-2.0).
+   See LICENSE-APACHE for full text.
+
+3. Third-party software dependencies, Hugging Face models, official medical
+   data APIs, and self-hosted frontend vendor assets:
+   Remain under their respective upstream licenses and terms of use.
+   See THIRD_PARTY_NOTICES.md for complete attribution and pass-through terms,
+   including Health AI Developer Foundations (HAI-DEF) Section 3.2 notices.
+
+Clinical Safety Notice:
+ClinicalGPT is an educational and research prototype only. It is NOT a medical
+device, is NOT FDA/CE cleared, and MUST NOT be used for autonomous clinical
+diagnosis, dosing, or emergency medical decisions.
