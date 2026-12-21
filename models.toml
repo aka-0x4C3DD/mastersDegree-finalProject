@@ -1,0 +1,442 @@
+# Single Source of Truth (SSOT) for pinned Hugging Face model profiles.
+# Every model MUST specify:
+#   - repo_id: canonical Hugging Face repository ID
+#   - revision: exact immutable 40-character commit SHA (verified via Hub API 2026-12-21)
+#   - license: SPDX identifier or upstream terms name
+#   - gated: false | "auto" | "manual"
+#   - safetensors: must be true (no pickle .bin/.pt fallback)
+#   - trust_remote_code: must be false
+#   - role: llm | vision | ocr | ner_disease | ner_pharma | ner_general | pii | embedding | embedding_query | embedding_article | reranker
+#   - mode: local_openai | local_transformers | hf_router | hf_endpoint
+#   - provider: optional routing provider pin (e.g., "deepinfra", "hf-inference", "local")
+#   - router_model_id: optional provider-qualified model ID for remote HF Router
+
+schema_version = 1
+default_profile = "local_8_16gb_haidef"
+verified_at = "2026-12-21"
+
+[profiles.local_8_16gb_haidef]
+description = "Mode B default (8-16 GB VRAM): HAI-DEF medical VLM + MedSigLIP + Granite-Docling + OpenMed + Qwen3/BGE RAG"
+mode = "local_openai"
+requires_hf_token = true
+phi_safe_local = true
+notes = "Requires accepting HAI-DEF Terms of Use on Hugging Face (Section 3.2 pass-through notice in THIRD_PARTY_NOTICES.md)."
+
+[profiles.local_8_16gb_haidef.models.llm]
+repo_id = "google/medgemma-2-E4B-it"
+revision = "394ee9f08c07a240872abc64a7b63e0bb8cbc13b"
+license = "health-ai-developer-foundations"
+gated = "auto"
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "local_openai"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.vision]
+repo_id = "google/medsiglip-448"
+revision = "9cea28a1a1195f665105faa6e8544c112fd960a4"
+license = "health-ai-developer-foundations"
+gated = "auto"
+safetensors = true
+trust_remote_code = false
+role = "vision"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.ocr]
+repo_id = "ibm-granite/granite-docling-v2-500m"
+revision = "5c755096c2bda47ca448794fb842f758dd959a58"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ocr"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.ner_disease]
+repo_id = "OpenMed/OpenMed-NER-DiseaseDetect-SuperClinical-434M"
+revision = "da6257021de179e8479c6b336f8bd274b525646f"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_disease"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.ner_pharma]
+repo_id = "OpenMed/OpenMed-NER-PharmaDetect-SuperClinical-434M"
+revision = "d4259d05b0e924ad786f5c342ddedf46fe956331"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_pharma"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.pii]
+repo_id = "OpenMed/GLiNER2.5-PII-Multilingual-v1"
+revision = "b63e78fe67f542574a324ea41b25350827f1a8ab"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "pii"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.embedding]
+repo_id = "Qwen/Qwen3-Embedding-0.6B"
+revision = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_haidef.models.reranker]
+repo_id = "BAAI/bge-reranker-v2-m3"
+revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "reranker"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache]
+description = "Mode B ungated Apache-2.0 (8-16 GB VRAM): Qwen3.5-9B + Granite-Docling + OpenMed + Qwen3/BGE RAG"
+mode = "local_openai"
+requires_hf_token = false
+phi_safe_local = true
+notes = "Zero gated models; fully permissive Apache-2.0 weights. Strong RAG grounding required."
+
+[profiles.local_8_16gb_apache.models.llm]
+repo_id = "Qwen/Qwen3.5-9B"
+revision = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "local_openai"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.ocr]
+repo_id = "ibm-granite/granite-docling-v2-500m"
+revision = "5c755096c2bda47ca448794fb842f758dd959a58"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ocr"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.ner_disease]
+repo_id = "OpenMed/OpenMed-NER-DiseaseDetect-SuperClinical-434M"
+revision = "da6257021de179e8479c6b336f8bd274b525646f"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_disease"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.ner_pharma]
+repo_id = "OpenMed/OpenMed-NER-PharmaDetect-SuperClinical-434M"
+revision = "d4259d05b0e924ad786f5c342ddedf46fe956331"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_pharma"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.pii]
+repo_id = "OpenMed/GLiNER2.5-PII-Multilingual-v1"
+revision = "b63e78fe67f542574a324ea41b25350827f1a8ab"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "pii"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.embedding]
+repo_id = "Qwen/Qwen3-Embedding-0.6B"
+revision = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_8_16gb_apache.models.reranker]
+repo_id = "BAAI/bge-reranker-v2-m3"
+revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "reranker"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_cpu_4b]
+description = "Mode B CPU / low-VRAM preset: MedGemma-1.5-4B (or Qwen3.5-4B fallback) + Granite-Docling-258M + MedCPT + DistilBERT NER"
+mode = "local_openai"
+requires_hf_token = true
+phi_safe_local = true
+notes = "Lightweight CPU-friendly stack. Swap llm_fallback if avoiding gated HAI-DEF token."
+
+[profiles.local_cpu_4b.models.llm]
+repo_id = "google/medgemma-1.5-4b-it"
+revision = "91850547d9f0b2fdd21aa7c5f4f3d1a8a52c243b"
+license = "health-ai-developer-foundations"
+gated = "auto"
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "local_openai"
+provider = "local"
+
+[profiles.local_cpu_4b.models.llm_fallback]
+repo_id = "Qwen/Qwen3.5-4B"
+revision = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "local_openai"
+provider = "local"
+
+[profiles.local_cpu_4b.models.ocr]
+repo_id = "ibm-granite/granite-docling-258M"
+revision = "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ocr"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_cpu_4b.models.embedding_query]
+repo_id = "ncbi/MedCPT-Query-Encoder"
+revision = "d83a36cc6b8e3a5c5e9d9d6ba156808c1643dcbc"
+license = "public-domain"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding_query"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_cpu_4b.models.embedding_article]
+repo_id = "ncbi/MedCPT-Article-Encoder"
+revision = "d05a736da4bb84ee4057b7f7999485be6ed85465"
+license = "public-domain"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding_article"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_cpu_4b.models.ner_general]
+repo_id = "d4data/biomedical-ner-all"
+revision = "015a4050c9ac99722e61c547aa9b4282bcbedc7f"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_general"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb]
+description = "Mode B 24 GB VRAM preset: MedGemma-2-26B-A4B MoE + Granite-Docling-v2-2B + MedSigLIP + OpenMed + Qwen3/BGE RAG"
+mode = "local_openai"
+requires_hf_token = true
+phi_safe_local = true
+notes = "High-accuracy local clinical workstation profile; run OCR/NER sequentially or on CPU if tight on KV cache."
+
+[profiles.local_24gb.models.llm]
+repo_id = "google/medgemma-2-26B-A4B-it"
+revision = "7b3cfd24a9016d61812993108993b225c840f38e"
+license = "health-ai-developer-foundations"
+gated = "auto"
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "local_openai"
+provider = "local"
+
+[profiles.local_24gb.models.vision]
+repo_id = "google/medsiglip-448"
+revision = "9cea28a1a1195f665105faa6e8544c112fd960a4"
+license = "health-ai-developer-foundations"
+gated = "auto"
+safetensors = true
+trust_remote_code = false
+role = "vision"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.ocr]
+repo_id = "ibm-granite/granite-docling-v2-2b"
+revision = "1188de9c73d1944d15bbd03ea8691fffe9d1ac09"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ocr"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.ner_disease]
+repo_id = "OpenMed/OpenMed-NER-DiseaseDetect-SuperClinical-434M"
+revision = "da6257021de179e8479c6b336f8bd274b525646f"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_disease"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.ner_pharma]
+repo_id = "OpenMed/OpenMed-NER-PharmaDetect-SuperClinical-434M"
+revision = "d4259d05b0e924ad786f5c342ddedf46fe956331"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_pharma"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.pii]
+repo_id = "OpenMed/GLiNER2.5-PII-Multilingual-v1"
+revision = "b63e78fe67f542574a324ea41b25350827f1a8ab"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "pii"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.embedding]
+repo_id = "Qwen/Qwen3-Embedding-0.6B"
+revision = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.local_24gb.models.reranker]
+repo_id = "BAAI/bge-reranker-v2-m3"
+revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "reranker"
+mode = "local_transformers"
+provider = "local"
+
+[profiles.remote_hf_router]
+description = "Mode A opt-in remote HF Inference Providers (DE-IDENTIFIED / NON-PHI QUERIES ONLY)"
+mode = "hf_router"
+requires_hf_token = true
+phi_safe_local = false
+notes = "Traffic routes to third-party inference providers. NEVER submit real PHI without approved BAA/DPA + ZDR."
+
+[profiles.remote_hf_router.models.llm]
+repo_id = "Qwen/Qwen3.5-9B"
+revision = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "hf_router"
+provider = "deepinfra"
+router_model_id = "Qwen/Qwen3.5-9B:deepinfra"
+
+[profiles.remote_hf_router.models.llm_large]
+repo_id = "Qwen/Qwen3.5-27B"
+revision = "81a287ca484a5e71148f5beb7f367bb5286d70f9"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "llm"
+mode = "hf_router"
+provider = "deepinfra"
+router_model_id = "Qwen/Qwen3.5-27B:deepinfra"
+
+[profiles.remote_hf_router.models.embedding]
+repo_id = "Qwen/Qwen3-Embedding-0.6B"
+revision = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "embedding"
+mode = "hf_router"
+provider = "deepinfra"
+router_model_id = "Qwen/Qwen3-Embedding-0.6B:deepinfra"
+
+[profiles.remote_hf_router.models.reranker]
+repo_id = "BAAI/bge-reranker-v2-m3"
+revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "reranker"
+mode = "hf_router"
+provider = "hf-inference"
+router_model_id = "BAAI/bge-reranker-v2-m3"
+
+[profiles.remote_hf_router.models.ner_disease]
+repo_id = "OpenMed/OpenMed-NER-DiseaseDetect-SuperClinical-434M"
+revision = "da6257021de179e8479c6b336f8bd274b525646f"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_disease"
+mode = "hf_router"
+provider = "hf-inference"
+router_model_id = "OpenMed/OpenMed-NER-DiseaseDetect-SuperClinical-434M"
+
+[profiles.remote_hf_router.models.ner_pharma]
+repo_id = "OpenMed/OpenMed-NER-PharmaDetect-SuperClinical-434M"
+revision = "d4259d05b0e924ad786f5c342ddedf46fe956331"
+license = "apache-2.0"
+gated = false
+safetensors = true
+trust_remote_code = false
+role = "ner_pharma"
+mode = "hf_router"
+provider = "hf-inference"
+router_model_id = "OpenMed/OpenMed-NER-PharmaDetect-SuperClinical-434M"
