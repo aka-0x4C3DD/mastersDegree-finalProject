@@ -113,7 +113,12 @@ class OIDCClient:
             transport=transport,
             pin_resolved_ip=pin_resolved_ip,
         )
-        self._transport = transport
+        self._token_client = httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+            transport=transport,
+            trust_env=False,
+        )
         self._jwks_cache_ttl_s = jwks_cache_ttl_s
         self._pending_ttl_s = pending_ttl_s
         self._discovery: OIDCDiscovery | None = None
@@ -124,7 +129,14 @@ class OIDCClient:
         self._lock = threading.Lock()
 
     async def aclose(self) -> None:
+        await self._token_client.aclose()
         await self._egress.aclose()
+
+    async def __aenter__(self) -> OIDCClient:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
 
     def _validate_endpoint_host(self, endpoint: str) -> str:
         host = _validate_issuer_host(
@@ -252,17 +264,15 @@ class OIDCClient:
             if secret:
                 form_data["client_secret"] = secret
 
-        async with httpx.AsyncClient(
-            follow_redirects=False,
-            timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
-            transport=self._transport,
-            trust_env=False,
-        ) as client:
-            resp = await client.post(
+        self._validate_endpoint_host(discovery.token_endpoint)
+        try:
+            resp = await self._token_client.post(
                 discovery.token_endpoint,
                 data=form_data,
                 headers={"Accept": "application/json"},
             )
+        except httpx.HTTPError as exc:
+            raise OIDCError(f"Token endpoint request failed: {type(exc).__name__}") from exc
         if resp.status_code >= 400:
             raise OIDCError(f"Token endpoint returned HTTP {resp.status_code}")
         try:

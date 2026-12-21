@@ -93,8 +93,6 @@ def _check_json_depth(value: object, max_depth: int, _depth: int = 0) -> None:
 
 
 def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
-    old_limit = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = max_pixels
     try:
         with Image.open(io.BytesIO(data)) as img:
             width, height = img.size
@@ -112,8 +110,6 @@ def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
         raise
     except Exception as exc:
         raise UploadValidationError("Uploaded image could not be verified") from exc
-    finally:
-        Image.MAX_IMAGE_PIXELS = old_limit
 
 
 def _validate_office_zip(data: bytes, ext: str, max_uncompressed_bytes: int) -> None:
@@ -213,6 +209,8 @@ def validate_upload(
 def private_temp_dir(prefix: str = "clinicalgpt_") -> Iterator[Path]:
     """Create a 0o700 temporary directory and log any cleanup failures."""
     tmp_path = Path(tempfile.mkdtemp(prefix=prefix))
+    # Owner-only temp dir (CWE-732): prevents other local users from reading staged uploads.
+    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     os.chmod(tmp_path, 0o700)
     try:
         yield tmp_path
@@ -231,6 +229,8 @@ def write_private_temp_file(directory: Path, suffix: str, data: bytes) -> Path:
     fd, raw_path = tempfile.mkstemp(dir=directory, suffix=suffix)
     path = Path(raw_path)
     try:
+        # Owner-only file (CWE-732): tempfile.mkstemp creates 0o600; assert explicitly.
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(path, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)

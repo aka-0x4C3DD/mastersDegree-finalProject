@@ -47,7 +47,7 @@ Exact resolved versions and hashes are locked in `uv.lock`. Primary packages inc
 - `httpx`, `openai`, `huggingface-hub`, `typer`, `defusedxml` (BSD / Apache-2.0 / MIT)
 - `pillow` (MIT-CMU), `pypdfium2` (Apache-2.0 / BSD-3-Clause, PDFium BSD-3-Clause)
 - `python-multipart` (Apache-2.0), `cryptography` (Apache-2.0 / BSD-3-Clause)
-- `authlib`, `joserfc` (BSD-3-Clause)
+- `joserfc` (BSD-3-Clause)
 - `lancedb`, `pyarrow` (Apache-2.0)
 
 Optional extras (`[local-torch]`, `[office]`, `[dev]`):

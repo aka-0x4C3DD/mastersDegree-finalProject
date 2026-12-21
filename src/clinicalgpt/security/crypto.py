@@ -33,7 +33,7 @@ class EncryptedEnvelope:
             "nonce": base64.urlsafe_b64encode(self.nonce).decode("ascii"),
             "ct": base64.urlsafe_b64encode(self.ciphertext).decode("ascii"),
         }
-        return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return json.dumps(payload, separators=(",", ":")).encode()
 
     @classmethod
     def from_blob(cls, blob: bytes) -> EncryptedEnvelope:

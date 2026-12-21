@@ -206,16 +206,34 @@ class EphemeralChatStore:
         return 0
 
 
+def _chmod_owner_file(path: Path) -> None:
+    # Owner-only DB/sidecar file (CWE-732); Semgrep flags 0o600/0o700 as permissive.
+    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
+    os.chmod(path, 0o600)
+
+
 def _open_secure_sqlite(db_path: Path) -> sqlite3.Connection:
+    if db_path.is_symlink():
+        raise ValueError("Refusing to open symlinked SQLite database path")
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    # Owner-only dir (CWE-732): stores AES-256-GCM encrypted chat/session DB + WAL/SHM.
+    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     os.chmod(db_path.parent, 0o700)
+    # Pre-create DB file with O_NOFOLLOW | 0o600 to prevent world-readable window or symlink hijack.
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(db_path, flags, 0o600)
+    os.close(fd)
+    _chmod_owner_file(db_path)
     conn = sqlite3.connect(str(db_path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=FULL")
     conn.execute("PRAGMA secure_delete=ON")
-    if db_path.exists():
-        os.chmod(db_path, 0o600)
+    for sidecar in (Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        if sidecar.exists() and not sidecar.is_symlink():
+            _chmod_owner_file(sidecar)
     return conn
 
 
@@ -241,11 +259,18 @@ class SQLiteEncryptedSessionStore:
             "CREATE INDEX IF NOT EXISTS idx_sessions_user ON encrypted_sessions (user_id)"
         )
         self._conn.commit()
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(self._db_path, 0o600)
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def __enter__(self) -> SQLiteEncryptedSessionStore:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def _serialize(self, record: SessionRecord) -> bytes:
         payload = {
@@ -258,7 +283,7 @@ class SQLiteEncryptedSessionStore:
             "persistence_opt_in": record.persistence_opt_in,
         }
         return self._cipher.encrypt(
-            json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            json.dumps(payload, separators=(",", ":")).encode(),
             user_id=record.user_id,
             record_id=record.session_id,
             purpose="session",
@@ -400,6 +425,7 @@ class SQLiteEncryptedChatStore:
             "CREATE INDEX IF NOT EXISTS idx_conv_expires ON encrypted_conversations (expires_at)"
         )
         self._conn.commit()
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(self._db_path, 0o600)
 
     @property
@@ -409,6 +435,12 @@ class SQLiteEncryptedChatStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def __enter__(self) -> SQLiteEncryptedChatStore:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def save_conversation(
         self,
@@ -431,7 +463,7 @@ class SQLiteEncryptedChatStore:
             "messages": [msg.model_dump(mode="json") for msg in messages],
         }
         envelope = self._cipher.encrypt(
-            json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            json.dumps(payload, separators=(",", ":")).encode(),
             user_id=user_id,
             record_id=conversation_id,
             purpose="chat",
