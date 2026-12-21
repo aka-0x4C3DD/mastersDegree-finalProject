@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: Apache-2.0
+"""OIDC/OAuth2 Authorization Code + PKCE (S256) + state + nonce + JWKS verification."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+from joserfc import jwk, jwt
+from joserfc.errors import JoseError
+
+from clinicalgpt.config.settings import OIDCConfig, is_loopback_host
+from clinicalgpt.schemas.auth import Role
+from clinicalgpt.security.egress import SafeEgressClient
+from clinicalgpt.security.stores import SessionRecord, SessionStore
+
+_ALLOWED_JWT_ALGS: tuple[str, ...] = ("RS256", "RS384", "RS512", "ES256", "ES384")
+
+
+class OIDCError(RuntimeError):
+    """Raised when OIDC discovery, PKCE exchange, or ID token verification fails."""
+
+
+@dataclass(frozen=True)
+class OIDCDiscovery:
+    """Validated subset of OpenID Provider metadata."""
+
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    jwks_uri: str
+
+
+@dataclass(frozen=True)
+class PendingAuthState:
+    """Short-lived server-side state binding PKCE verifier, state, and nonce."""
+
+    state: str
+    nonce: str
+    code_verifier: str
+    created_at: float
+    expires_at: float
+
+
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate (code_verifier, S256 code_challenge) per RFC 7636."""
+    verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def _validate_issuer_host(issuer_url: str, *, allow_insecure_loopback_http: bool) -> str:
+    parts = urlsplit(issuer_url.strip())
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host or parts.username is not None or parts.password is not None:
+        raise OIDCError("Invalid OIDC issuer URL")
+    if scheme == "https":
+        return host
+    if allow_insecure_loopback_http and scheme == "http" and is_loopback_host(host):
+        return host
+    raise OIDCError("OIDC issuer URL must use https:// (or loopback http:// in explicit dev mode)")
+
+
+def _map_roles(claims: dict[str, object], config: OIDCConfig) -> frozenset[Role]:
+    raw_roles = claims.get(config.roles_claim)
+    roles: set[Role] = set()
+    valid_map = {r.value: r for r in Role}
+
+    if isinstance(raw_roles, list):
+        for item in raw_roles:
+            if isinstance(item, str) and item.lower() in valid_map:
+                roles.add(valid_map[item.lower()])
+    elif isinstance(raw_roles, str):
+        for token in raw_roles.replace(",", " ").split():
+            if token.lower() in valid_map:
+                roles.add(valid_map[token.lower()])
+
+    if not roles:
+        roles.add(Role(config.default_role))
+    return frozenset(roles)
+
+
+class OIDCClient:
+    """Standards-compliant OIDC relying party supporting PKCE S256 and JWKS caching."""
+
+    def __init__(
+        self,
+        config: OIDCConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        jwks_cache_ttl_s: float = 3600.0,
+        pending_ttl_s: float = 300.0,
+        pin_resolved_ip: bool = True,
+    ) -> None:
+        self._config = config
+        self._issuer_host = _validate_issuer_host(
+            config.issuer_url,
+            allow_insecure_loopback_http=config.allow_insecure_loopback_http,
+        )
+        self._egress = SafeEgressClient(
+            allowed_hosts=(self._issuer_host,),
+            allow_insecure_loopback_http=config.allow_insecure_loopback_http,
+            transport=transport,
+            pin_resolved_ip=pin_resolved_ip,
+        )
+        self._transport = transport
+        self._jwks_cache_ttl_s = jwks_cache_ttl_s
+        self._pending_ttl_s = pending_ttl_s
+        self._discovery: OIDCDiscovery | None = None
+        self._discovery_expires_at: float = 0.0
+        self._key_set: jwk.KeySet | None = None
+        self._jwks_expires_at: float = 0.0
+        self._pending: dict[str, PendingAuthState] = {}
+        self._lock = threading.Lock()
+
+    async def aclose(self) -> None:
+        await self._egress.aclose()
+
+    def _validate_endpoint_host(self, endpoint: str) -> str:
+        host = _validate_issuer_host(
+            endpoint,
+            allow_insecure_loopback_http=self._config.allow_insecure_loopback_http,
+        )
+        if host != self._issuer_host:
+            raise OIDCError("OIDC discovery endpoint host does not match configured issuer host")
+        return endpoint
+
+    async def discover(self, *, force_refresh: bool = False) -> OIDCDiscovery:
+        now = time.monotonic()
+        if self._discovery is not None and now < self._discovery_expires_at and not force_refresh:
+            return self._discovery
+
+        issuer = self._config.issuer_url.rstrip("/")
+        url = f"{issuer}/.well-known/openid-configuration"
+        raw = await self._egress.get_bytes(url)
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise OIDCError("OIDC discovery document is invalid JSON") from exc
+
+        reported_issuer = str(doc.get("issuer", "")).rstrip("/")
+        if reported_issuer != issuer:
+            raise OIDCError("OIDC discovery issuer mismatch")
+
+        auth_ep = self._validate_endpoint_host(str(doc.get("authorization_endpoint", "")))
+        token_ep = self._validate_endpoint_host(str(doc.get("token_endpoint", "")))
+        jwks_uri = self._validate_endpoint_host(str(doc.get("jwks_uri", "")))
+
+        discovery = OIDCDiscovery(
+            issuer=reported_issuer,
+            authorization_endpoint=auth_ep,
+            token_endpoint=token_ep,
+            jwks_uri=jwks_uri,
+        )
+        self._discovery = discovery
+        self._discovery_expires_at = now + self._jwks_cache_ttl_s
+        return discovery
+
+    async def fetch_jwks(self, *, force_refresh: bool = False) -> jwk.KeySet:
+        now = time.monotonic()
+        if self._key_set is not None and now < self._jwks_expires_at and not force_refresh:
+            return self._key_set
+
+        discovery = await self.discover()
+        raw = await self._egress.get_bytes(discovery.jwks_uri)
+        try:
+            jwks_doc = json.loads(raw.decode("utf-8"))
+            key_set = jwk.KeySet.import_key_set(jwks_doc)
+        except Exception as exc:
+            raise OIDCError("Failed to parse OIDC JWKS document") from exc
+
+        self._key_set = key_set
+        self._jwks_expires_at = now + self._jwks_cache_ttl_s
+        return key_set
+
+    async def begin_authorization(self) -> tuple[str, PendingAuthState]:
+        """Build authorization URL with PKCE S256, state, and nonce."""
+        discovery = await self.discover()
+        verifier, challenge = generate_pkce_pair()
+        state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(32)
+        now = time.time()
+        pending = PendingAuthState(
+            state=state,
+            nonce=nonce,
+            code_verifier=verifier,
+            created_at=now,
+            expires_at=now + self._pending_ttl_s,
+        )
+        with self._lock:
+            self._prune_pending_locked(now)
+            self._pending[state] = pending
+
+        params = {
+            "response_type": "code",
+            "client_id": self._config.client_id,
+            "redirect_uri": self._config.redirect_uri,
+            "scope": " ".join(self._config.scopes),
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+        return f"{discovery.authorization_endpoint}?{urlencode(params)}", pending
+
+    def _prune_pending_locked(self, now: float) -> None:
+        expired = [k for k, v in self._pending.items() if now >= v.expires_at]
+        for key in expired:
+            self._pending.pop(key, None)
+
+    def consume_pending_state(self, state: str) -> PendingAuthState:
+        """Consume and validate a one-time OAuth2 state token."""
+        now = time.time()
+        with self._lock:
+            self._prune_pending_locked(now)
+            matched_key: str | None = None
+            for candidate in list(self._pending):
+                if hmac.compare_digest(candidate, state):
+                    matched_key = candidate
+                    break
+            if matched_key is None:
+                raise OIDCError("Invalid or expired OAuth2 state")
+            return self._pending.pop(matched_key)
+
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+    ) -> dict[str, object]:
+        """Exchange authorization code + PKCE verifier at token endpoint."""
+        discovery = await self.discover()
+        form_data: dict[str, str] = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": self._config.redirect_uri,
+            "client_id": self._config.client_id,
+            "code_verifier": code_verifier,
+        }
+        if self._config.client_secret is not None:
+            secret = self._config.client_secret.get_secret_value()
+            if secret:
+                form_data["client_secret"] = secret
+
+        async with httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+            transport=self._transport,
+            trust_env=False,
+        ) as client:
+            resp = await client.post(
+                discovery.token_endpoint,
+                data=form_data,
+                headers={"Accept": "application/json"},
+            )
+        if resp.status_code >= 400:
+            raise OIDCError(f"Token endpoint returned HTTP {resp.status_code}")
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise OIDCError("Token endpoint returned invalid JSON") from exc
+        if not isinstance(payload, dict) or "id_token" not in payload:
+            raise OIDCError("Token response missing id_token")
+        return payload
+
+    async def verify_id_token(
+        self,
+        id_token: str,
+        *,
+        expected_nonce: str,
+        now: int | None = None,
+    ) -> dict[str, object]:
+        """Verify JWT signature (JWKS), iss, aud, exp, iat, and nonce."""
+        discovery = await self.discover()
+        key_set = await self.fetch_jwks()
+
+        try:
+            token = jwt.decode(id_token, key_set, algorithms=list(_ALLOWED_JWT_ALGS))
+        except JoseError as exc:
+            raise OIDCError("ID token signature verification failed") from exc
+
+        claims = dict(token.claims)
+        claims_registry = jwt.JWTClaimsRegistry(
+            now=now,
+            leeway=30,
+            iss={"essential": True, "value": discovery.issuer},
+            aud={"essential": True, "value": self._config.client_id},
+            sub={"essential": True},
+            exp={"essential": True},
+            iat={"essential": True},
+            nonce={"essential": True, "value": expected_nonce},
+        )
+        try:
+            claims_registry.validate(claims)
+        except JoseError as exc:
+            raise OIDCError(f"ID token claims validation failed: {type(exc).__name__}") from exc
+
+        actual_nonce = str(claims.get("nonce", ""))
+        if not hmac.compare_digest(actual_nonce, expected_nonce):
+            raise OIDCError("ID token nonce mismatch")
+        return claims
+
+    async def complete_callback(
+        self,
+        *,
+        code: str,
+        state: str,
+        session_store: SessionStore,
+        now: int | None = None,
+    ) -> SessionRecord:
+        """Complete OIDC callback: validate state, exchange code, verify JWT, create session."""
+        pending = self.consume_pending_state(state)
+        token_payload = await self.exchange_code(code=code, code_verifier=pending.code_verifier)
+        id_token = str(token_payload["id_token"])
+        claims = await self.verify_id_token(id_token, expected_nonce=pending.nonce, now=now)
+
+        user_id = str(claims["sub"])
+        roles = _map_roles(claims, self._config)
+        display_name = str(claims["name"]) if isinstance(claims.get("name"), str) else None
+        email = str(claims["email"]) if isinstance(claims.get("email"), str) else None
+
+        return session_store.create(
+            user_id=user_id,
+            roles=roles,
+            ttl_seconds=self._config.session_ttl_seconds,
+            display_name=display_name,
+            email=email,
+            persistence_opt_in=False,
+        )
+
+    def logout(self, session_store: SessionStore, session_id: str) -> None:
+        """Revoke server-side session immediately."""
+        session_store.delete(session_id)

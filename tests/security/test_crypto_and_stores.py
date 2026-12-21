@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Security tests for AES-256-GCM envelope encryption and encrypted SQLite stores."""
+
+from __future__ import annotations
+
+import os
+import stat
+import time
+from pathlib import Path
+
+import pytest
+
+from clinicalgpt.schemas.auth import Role
+from clinicalgpt.schemas.chat import ChatMessage
+from clinicalgpt.security.crypto import EncryptedEnvelope, EnvelopeCipher, KeyringError
+from clinicalgpt.security.stores import (
+    EphemeralChatStore,
+    SQLiteEncryptedChatStore,
+    SQLiteEncryptedSessionStore,
+)
+
+
+def test_envelope_encryption_roundtrip_aad_binding_and_rotation() -> None:
+    k1 = os.urandom(32)
+    k2 = os.urandom(32)
+    cipher_v1 = EnvelopeCipher(active_key_id="v1", keyring={"v1": k1})
+
+    secret = b"Patient discussed metformin 500mg twice daily"
+    env = cipher_v1.encrypt(secret, user_id="user-alice", record_id="conv-1")
+    blob = env.to_blob()
+    assert b"metformin" not in blob
+
+    parsed = EncryptedEnvelope.from_blob(blob)
+    assert cipher_v1.decrypt(parsed, user_id="user-alice", record_id="conv-1") == secret
+
+    # Cross-user transplant must fail
+    with pytest.raises(KeyringError, match="authentication failed"):
+        cipher_v1.decrypt(parsed, user_id="user-bob", record_id="conv-1")
+
+    # Cross-record transplant must fail
+    with pytest.raises(KeyringError, match="authentication failed"):
+        cipher_v1.decrypt(parsed, user_id="user-alice", record_id="conv-2")
+
+    # Rotate to v2
+    cipher_v2 = EnvelopeCipher(active_key_id="v2", keyring={"v1": k1, "v2": k2})
+    rotated = cipher_v2.reencrypt_envelope(parsed, user_id="user-alice", record_id="conv-1")
+    assert rotated.key_id == "v2"
+    cipher_v2_only = EnvelopeCipher(active_key_id="v2", keyring={"v2": k2})
+    assert cipher_v2_only.decrypt(rotated, user_id="user-alice", record_id="conv-1") == secret
+
+
+def test_sqlite_encrypted_chat_store_isolation_no_plaintext_and_purge(tmp_path: Path) -> None:
+    db_path = tmp_path / "secure" / "chats.sqlite3"
+    k1 = os.urandom(32)
+    k2 = os.urandom(32)
+    cipher_v1 = EnvelopeCipher(active_key_id="v1", keyring={"v1": k1})
+    store = SQLiteEncryptedChatStore(db_path, cipher_v1)
+    assert store.is_persistent is True
+    assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(db_path.parent.stat().st_mode) == 0o700
+
+    sentinel_text = "UNIQUE_PHI_SENTINEL_HYPERTENSION_991122"
+    sentinel_title = "UNIQUE_TITLE_SENTINEL_7733"
+    store.save_conversation(
+        user_id="alice",
+        conversation_id="c1",
+        title=sentinel_title,
+        messages=[ChatMessage(role="user", content=sentinel_text)],
+        retention_days=30,
+    )
+    store.save_conversation(
+        user_id="bob",
+        conversation_id="c2",
+        title="Bob Private",
+        messages=[ChatMessage(role="user", content="Bob note")],
+        retention_days=30,
+    )
+
+    # Zero plaintext bytes anywhere in DB or WAL/SHM files
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(f"{db_path}{suffix}")
+        if candidate.exists():
+            raw = candidate.read_bytes()
+            assert sentinel_text.encode() not in raw
+            assert sentinel_title.encode() not in raw
+
+    # Strict user isolation
+    assert store.get_conversation("bob", "c1") is None
+    assert len(store.list_conversations("alice")) == 1
+    assert store.delete_conversation("bob", "c1") is False
+
+    # Key rotation re-encrypts rows cleanly
+    store.close()
+    cipher_v2 = EnvelopeCipher(active_key_id="v2", keyring={"v1": k1, "v2": k2})
+    store_v2 = SQLiteEncryptedChatStore(db_path, cipher_v2)
+    assert store_v2.rotate_keys() == 2
+    detail = store_v2.get_conversation("alice", "c1")
+    assert detail is not None and detail.messages[0].content == sentinel_text
+
+    # Force expiry and purge
+    store_v2._conn.execute(
+        "UPDATE encrypted_conversations SET expires_at = ? WHERE user_id = 'alice'",
+        (time.time() - 10,),
+    )
+    store_v2._conn.commit()
+    assert store_v2.get_conversation("alice", "c1") is None
+
+    store_v2.save_conversation(
+        user_id="alice",
+        conversation_id="c3",
+        title="ExpiredSoon",
+        messages=[ChatMessage(role="user", content="temp")],
+        retention_days=0,
+    )
+    assert store_v2.purge_expired() >= 1
+    assert store_v2.delete_all_for_user("bob") == 1
+    store_v2.close()
+
+
+def test_sqlite_encrypted_session_store_and_ephemeral_chat_store(tmp_path: Path) -> None:
+    ephemeral = EphemeralChatStore()
+    assert ephemeral.is_persistent is False
+    assert ephemeral.list_conversations("alice") == []
+    assert ephemeral.get_conversation("alice", "c1") is None
+
+    cipher = EnvelopeCipher(active_key_id="v1", keyring={"v1": os.urandom(32)})
+    sessions = SQLiteEncryptedSessionStore(tmp_path / "sessions.sqlite3", cipher)
+    rec = sessions.create(
+        user_id="alice",
+        roles=frozenset({Role.UPLOADER}),
+        ttl_seconds=3600,
+        display_name="Alice Clinician",
+    )
+    raw = (tmp_path / "sessions.sqlite3").read_bytes()
+    assert b"Alice Clinician" not in raw
+
+    loaded = sessions.get(rec.session_id)
+    assert loaded is not None and loaded.user_id == "alice"
+    assert sessions.update_persistence_opt_in(rec.session_id, True) is True
+    loaded2 = sessions.get(rec.session_id)
+    assert loaded2 is not None and loaded2.persistence_opt_in is True
+    sessions.delete(rec.session_id)
+    assert sessions.get(rec.session_id) is None
+    sessions.close()
