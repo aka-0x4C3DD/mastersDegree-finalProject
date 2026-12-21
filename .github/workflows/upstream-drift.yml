@@ -1,0 +1,123 @@
+name: Upstream Drift
+
+on:
+  schedule:
+    - cron: "11 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  drift-check:
+    name: Check Python EOL, HF Models & Vendor Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Run online upstream drift check
+        id: drift
+        continue-on-error: true
+        run: |
+          set +e
+          bash scripts/check-upstream-drift.sh --online 2>&1 | tee drift-report.txt
+          exit_code=${PIPESTATUS[0]}
+          set -e
+          echo "exit_code=${exit_code}" >> "$GITHUB_OUTPUT"
+          if grep -q '^WARN:' drift-report.txt; then
+            echo "has_warnings=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_warnings=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update or close deduplicated drift tracking issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRIFT_EXIT_CODE: ${{ steps.drift.outputs.exit_code }}
+          DRIFT_HAS_WARNINGS: ${{ steps.drift.outputs.has_warnings }}
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- clinicalgpt-upstream-drift -->";
+            const title = "chore(drift): upstream runtime / model / vendor drift detected";
+            const exitCode = Number(process.env.DRIFT_EXIT_CODE || "1");
+            const hasWarnings = process.env.DRIFT_HAS_WARNINGS === "true";
+            const needsIssue = exitCode !== 0 || hasWarnings;
+            const report = fs.existsSync("drift-report.txt")
+              ? fs.readFileSync("drift-report.txt", "utf8").slice(0, 60000)
+              : "(no drift report generated)";
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              per_page: 100,
+            });
+            const existing = issues.find((i) => !i.pull_request && (i.body || "").includes(marker));
+
+            const body = [
+              marker,
+              `Automated weekly drift check report (exit code: \`${exitCode}\`).`,
+              "",
+              `Workflow run: ${runUrl}`,
+              "",
+              "```text",
+              report.trim(),
+              "```",
+              "",
+              "_Pinned clinical models in `models.toml` are report-only and must never be auto-bumped without evaluation and safety review._",
+            ].join("\n");
+
+            if (needsIssue) {
+              if (existing) {
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  title,
+                  body,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title,
+                  body,
+                });
+              }
+            } else if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Upstream drift check is clean again as of ${runUrl}. Closing tracking issue.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: "closed",
+              });
+            }
+
+      - name: Fail workflow on EOL runtime or parity error
+        if: steps.drift.outputs.exit_code != '0'
+        run: |
+          echo "Upstream drift check failed with exit code ${{ steps.drift.outputs.exit_code }}" >&2
+          exit 1

@@ -1,0 +1,157 @@
+# Hardened local-first deployment for ClinicalGPT (branch: main-alt)
+#
+# Default (Mode B API only, connects to a host-side or sidecar OpenAI-compatible server):
+#   docker compose up --build
+#
+# Optional GPU sidecar profile (llama-server; see vLLM template below):
+#   docker compose --profile local-gpu up --build
+#
+# Note: Pre-fetch pinned Hugging Face weights into ./hf_cache before running offline.
+# Never commit .env, HF_TOKEN, or real patient data.
+
+services:
+  clinicalgpt-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: clinicalgpt:local
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CLINICALGPT_HOST: "0.0.0.0"
+      CLINICALGPT_PORT: "8000"
+      # Non-loopback bind (required inside containers behind Docker NAT) fails closed without OIDC.
+      # Populate CLINICALGPT_OIDC_* in .env before running `docker compose up`.
+      CLINICALGPT_AUTH_MODE: "${CLINICALGPT_AUTH_MODE:-oidc}"
+      CLINICALGPT_OIDC_ISSUER_URL: "${CLINICALGPT_OIDC_ISSUER_URL:?Set CLINICALGPT_OIDC_ISSUER_URL in .env (non-loopback container bind requires OIDC)}"
+      CLINICALGPT_OIDC_CLIENT_ID: "${CLINICALGPT_OIDC_CLIENT_ID:?Set CLINICALGPT_OIDC_CLIENT_ID in .env}"
+      CLINICALGPT_OIDC_REDIRECT_URI: "${CLINICALGPT_OIDC_REDIRECT_URI:?Set CLINICALGPT_OIDC_REDIRECT_URI in .env}"
+      CLINICALGPT_EXECUTION_MODE: "${CLINICALGPT_EXECUTION_MODE:-local_openai}"
+      CLINICALGPT_MODEL_PROFILE: "${CLINICALGPT_MODEL_PROFILE:-local_8_16gb_haidef}"
+      # Reach host-side llama-server/vLLM via host-gateway; override to http://llama-server:8080/v1 for --profile local-gpu.
+      CLINICALGPT_LOCAL_OPENAI_BASE_URL: "${CLINICALGPT_LOCAL_OPENAI_BASE_URL:-http://host.docker.internal:8080/v1}"
+      CLINICALGPT_LANCEDB_PATH: "/var/lib/clinicalgpt/lancedb"
+      CLINICALGPT_SEARCH_WEB_DEFAULT: "${CLINICALGPT_SEARCH_WEB_DEFAULT:-false}"
+      CLINICALGPT_PERSISTENCE_ENABLED: "${CLINICALGPT_PERSISTENCE_ENABLED:-false}"
+      # When enabling encrypted persistence (with OIDC + user opt-in), also set CLINICALGPT_MASTER_KEY in .env
+      # and uncomment the clinicalgpt_data volume mount below (CLINICALGPT_PERSISTENCE_SQLITE_PATH=/var/lib/clinicalgpt/data/clinicalgpt_encrypted.sqlite3).
+      HF_HOME: /hf_cache
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      TMPDIR: /tmp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      # Loopback-only host binding by default; terminate TLS 1.3 via reverse proxy for networked access.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - "${HF_HOME:-./hf_cache}:/hf_cache:ro"
+      # Writable named volume for embedded LanceDB while rootfs stays read_only: true
+      - "clinicalgpt_lancedb:/var/lib/clinicalgpt/lancedb:rw"
+      # Optional encrypted SQLite persistence volume (only needed when CLINICALGPT_PERSISTENCE_ENABLED=true):
+      # - "clinicalgpt_data:/var/lib/clinicalgpt/data:rw"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=64m,noexec,nosuid,nodev,mode=0700"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 128
+    mem_limit: "2g"
+    cpus: 2.0
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks:
+      # Normal bridge allows OIDC IdP and official medical APIs (when search_web=true).
+      - egress
+      # Internal-only bridge reaches optional llama-server / vLLM sidecar without internet egress.
+      - llm_internal
+
+  # Optional loopback-internal Mode B inference sidecar (pin image @sha256:<digest> before production use).
+  # Point clinicalgpt-api at it via CLINICALGPT_LOCAL_OPENAI_BASE_URL=http://llama-server:8080/v1.
+  llama-server:
+    profiles:
+      - "local-gpu"
+    image: "ghcr.io/ggml-org/llama.cpp:server-cuda"
+    restart: unless-stopped
+    command:
+      - "--model"
+      - "/models/${LOCAL_GGUF_FILENAME:-medgemma-2-E4B-it.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--ctx-size"
+      - "8192"
+      - "--n-gpu-layers"
+      - "99"
+    volumes:
+      - "${MODELS_DIR:-./models}:/models:ro"
+    expose:
+      # Internal Docker network only — never published to 0.0.0.0 on the host.
+      - "8080"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=128m,noexec,nosuid,nodev,mode=0700"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities:
+                - gpu
+    networks:
+      - llm_internal
+
+  # Alternative vLLM sidecar template (uncomment and pin @sha256:<digest> for safetensors serving):
+  # vllm:
+  #   profiles: ["local-gpu"]
+  #   image: "vllm/vllm-openai:<pinned-version>@sha256:<digest>"
+  #   command:
+  #     - "--model"
+  #     - "Qwen/Qwen3.5-9B"
+  #     - "--revision"
+  #     - "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+  #     - "--host"
+  #     - "0.0.0.0"
+  #     - "--port"
+  #     - "8080"
+  #     - "--dtype"
+  #     - "bfloat16"
+  #     - "--max-model-len"
+  #     - "8192"
+  #   environment:
+  #     HF_HOME: /hf_cache
+  #     HF_HUB_OFFLINE: "1"
+  #   volumes:
+  #     - "${HF_HOME:-./hf_cache}:/hf_cache:ro"
+  #   expose: ["8080"]
+  #   networks: [llm_internal]
+
+volumes:
+  clinicalgpt_lancedb:
+  # clinicalgpt_data:
+
+networks:
+  egress:
+    driver: bridge
+  llm_internal:
+    driver: bridge
+    internal: true

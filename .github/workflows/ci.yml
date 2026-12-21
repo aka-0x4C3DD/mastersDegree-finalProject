@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: ["main-alt"]
+  pull_request:
+    branches: ["main-alt"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Test & Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Sync locked dependencies (dev)
+        run: uv sync --frozen --extra dev
+
+      - name: Check formatting (ruff format)
+        run: uv run ruff format --check src tests scripts/verify-vendor.py
+
+      - name: Lint (ruff check)
+        run: uv run ruff check src tests scripts/verify-vendor.py
+
+      - name: Type check (mypy)
+        run: uv run mypy src
+
+      - name: Run unit & security tests with coverage
+        run: uv run pytest -m "not live" --cov
+
+      - name: Verify self-hosted vendor integrity
+        run: uv run python scripts/verify-vendor.py
+
+      - name: Run offline SSOT & CI hygiene parity check
+        run: bash scripts/check-upstream-drift.sh --offline

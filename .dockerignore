@@ -1,0 +1,48 @@
+# Version control & local virtual environments
+.git
+.github
+.gitignore
+.venv
+venv
+__pycache__
+*.py[cod]
+*$py.class
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# Secrets, local environment overrides & OS shortcuts
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.url
+
+# Logs, caches, local model weights & mutable runtime data
+*.log
+models/
+hf_cache/
+lancedb_data/
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.safetensors
+*.gguf
+*.bin
+*.pt
+
+# Non-runtime directories & legacy trees
+tests/
+docs/
+scripts/
+server/
+utils/
+Dockerfile
+docker-compose.yml
+.dockerignore

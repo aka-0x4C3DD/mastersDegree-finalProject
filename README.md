@@ -1,460 +1,173 @@
-<div align="center">
-  
-# ClinicalGPT Medical Assistant
+# ClinicalGPT (`main-alt`)
 
-<i>A sophisticated medical assistant application that combines large language models with trusted medical sources to provide accurate medical information and analysis.</i>
+[![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB.svg)](.python-version)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](pyproject.toml)
+[![uv](https://img.shields.io/badge/uv-lockfile-DE5FE9.svg)](uv.lock)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97-models.toml-FFD21E.svg)](models.toml)
+[![License: CC0-1.0 AND Apache-2.0](https://img.shields.io/badge/license-CC0--1.0%20%2F%20Apache--2.0-blue.svg)](NOTICE)
 
-[![Python Version](https://img.shields.io/badge/python-3.12+-brightgreen.svg)](#prerequisites)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-red.svg)](#prerequisites)
-[![Flask](https://img.shields.io/badge/flask-3.0+-blue.svg)](#prerequisites)
-[![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97-model%20on%20hub-yellow)](https://huggingface.co/HPAI-BSC/Llama3.1-Aloe-Beta-8B)
-[![BeautifulSoup](https://img.shields.io/badge/beautifulsoup4-4.12+-green.svg)](https://www.crummy.com/software/BeautifulSoup/)
-[![NLTK](https://img.shields.io/badge/nltk-3.8+-brown.svg)](https://www.nltk.org/)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.3+-orange.svg)](https://scikit-learn.org/)
-[![Flask-CORS](https://img.shields.io/badge/Flask--CORS-4.0+-lightblue.svg)](https://flask-cors.readthedocs.io/)
-[![Pandas](https://img.shields.io/badge/pandas-2.1+-darkblue.svg)](https://pandas.pydata.org/)
-[![Pillow](https://img.shields.io/badge/Pillow-10.0+-purple.svg)](https://python-pillow.org/)
-[![tqdm](https://img.shields.io/badge/tqdm-4.66+-lightgreen.svg)](https://tqdm.github.io/)
-[![dotenv](https://img.shields.io/badge/python--dotenv-1.0+-darkgreen.svg)](https://github.com/theskumar/python-dotenv)
-[![Pytest](https://img.shields.io/badge/pytest-7.4+-darkred.svg)](https://docs.pytest.org/)
-[![Validators](https://img.shields.io/badge/validators-0.22+-pink.svg)](https://validators.readthedocs.io/)
-<!-- [![Accelerate](https://img.shields.io/badge/🤗_accelerate-latest-yellow.svg)](https://huggingface.co/docs/accelerate) -->
-<!-- [![Transformers](https://img.shields.io/badge/🤗_transformers-latest-yellow.svg)](https://huggingface.co/docs/transformers) -->
+Privacy-first clinical **education and research** assistant built on FastAPI, pinned `safetensors`-only Hugging Face models, official medical knowledge APIs, embedded LanceDB retrieval, and strict security defaults.
 
-[![License](https://img.shields.io/github/license/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)](../../issues)
-[![Last Commit](https://img.shields.io/github/last-commit/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)](../../commits)
-[![Code Size](https://img.shields.io/github/languages/code-size/aka-0x4C3DD/mastersDegree-finalProject.svg)]()
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](#-key-components)
-[![Documentation](https://img.shields.io/badge/docs-up%20to%20date-brightgreen.svg)](#-api-reference)
+> **Branch note:** Active modernization lives on **`main-alt`**. The original thesis snapshot on **`main`** (`0ac4f0f`) stays frozen for archival reference.
 
-<!-- [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)]()
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#-contributing) -->
+> **Clinical safety notice:** ClinicalGPT is an educational and research prototype only. It is **not** a medical device, is **not** FDA/CE cleared, and must **not** be used for autonomous diagnosis, dosing, or emergency care. See [docs/clinical-safety.md](docs/clinical-safety.md).
 
-</div>
+## Key Features
 
-<div align="center">
+- **Clean `/api/v1/*` FastAPI architecture** — async I/O, Pydantic v2 strict validation, Server-Sent Events (SSE) streaming, zero legacy `/api/*` compatibility shims.
+- **Pinned, supply-chain-safe Hugging Face models ([`models.toml`](models.toml))** — every model entry pins an immutable 40-character commit SHA, enforces `safetensors = true`, and forbids `trust_remote_code = true`.
+- **Three deployment modes (A / B / C)** — Mode B local OpenAI-compatible runtime is the default for privacy; Mode A remote HF Router is opt-in for de-identified queries only; Mode C targets a dedicated single-tenant HF Endpoint.
+- **Modern document & OCR pipeline** — core `pypdfium2` + `ibm-granite/granite-docling-v2-500m` for PDFs and images (zero Java, Poppler, Tesseract, or remote code), plus optional `[office]` (`docling`) extra for DOCX/PPTX/XLSX.
+- **Official medical retrieval + embedded RAG** — NCBI PubMed E-utilities, Europe PMC REST API, and MedlinePlus Connect/Search via an SSRF-safe egress client, paired with embedded `lancedb` and HF embeddings/reranking (`Qwen/Qwen3-Embedding-0.6B` or `ncbi/MedCPT` + `BAAI/bge-reranker-v2-m3`). **`search_web` defaults to `false`.**
+- **Fail-closed security & privacy-first history** — loopback bind (`127.0.0.1`), `Host`/`Origin` validation, no wildcard CORS, full OIDC/OAuth2 (PKCE S256) + RBAC (`reader` / `uploader` / `admin`) + CSRF + `HttpOnly; Secure; SameSite=Strict` cookies, in-memory ephemeral chat by default, and optional AES-256-GCM encrypted SQLite persistence (disabled by default; requires OIDC + opt-in).
+- **Offline-ready self-hosted frontend** — Bootstrap, Font Awesome, Marked, and DOMPurify vendored under `src/clinicalgpt/static/vendor/` with SHA-384 verification (`scripts/verify-vendor.py`) and strict CSP (`script-src 'self'`).
 
-<!-- ## 📑 Table of Contents -->
-
-<br>  
-
-[ClinicalGPT Medical Assistant](#clinicalgpt-medical-assistant)
-  • [🌟 Features](#-features)
-  • [🛠️ System Architecture](#️-system-architecture)
-  • [🚀 Quick Start](#-quick-start)
-    ∘ [Prerequisites](#prerequisites)
-    ∘ [Installation](#installation)
-    ∘ [Using the Application](#using-the-application)
-  • [🔧 Configuration](#-configuration)
-    ∘ [Environment Variables](#environment-variables)
-    ∘ [Trusted Domains](#trusted-domains)
-  • [🎯 Key Components](#-key-components)
-    ∘ [Server (`server/`)](#server-server)
-    ∘ [Utils (`utils/`)](#utils-utils)
-  • [📝 API Reference](#-api-reference)
-    ∘ [Endpoints](#endpoints)
-    ∘ [Sample Request](#sample-request)
-  • [🔐 Security](#-security)
-  • [🤝 Contributing](#-contributing)
-  • [📜 License](#-license)
-  • [🙏 Acknowledgments](#-acknowledgments)
-
-</div>
-
-<!-- <div align="center">
-  
-# ClinicalGPT Medical Assistant
-
-<i>A sophisticated medical assistant application that combines large language models with trusted medical sources to provide accurate medical information and analysis.</i>
-
-![Python Version](https://img.shields.io/badge/python-3.12+-brightgreen.svg)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-red.svg)
-![License](https://img.shields.io/github/license/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)
-![Issues](https://img.shields.io/github/issues/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)
-![Last Commit](https://img.shields.io/github/last-commit/aka-0x4C3DD/mastersDegree-finalProject?style=flat-square)
-[![Code Size](https://img.shields.io/github/languages/code-size/aka-0x4C3DD/mastersDegree-finalProject.svg)]()
-<img src="https://img.shields.io/badge/python-3.10-blue.svg">
-
-</div> -->
-
-<div align="center">
-  
-## 🌟 Features
-</div>
-
-- **Intelligent Medical Queries**: Get accurate responses to medical questions using state-of-the-art language models
-- **Web Search Integration**: Automatic search and validation from trusted medical sources
-- **File Analysis**: Process medical documents including:
-  - Text files (.txt)
-  - CSV data files
-  - JSON documents
-  - Medical images 
-  - PDF documents 
-- **Modern Web Interface**: Responsive design with real-time feedback
-- **History Management**: Track and review past queries and analyses
-- **Multi-Device Support**: Intelligent hardware acceleration on:
-  - NVIDIA GPUs (CUDA)
-  - AMD GPUs (ROCm)
-  - Apple Silicon (MPS)
-  - Intel NPUs
-  - CPU fallback
-- **Medical Disclaimer**: Transparent communication about AI limitations and the informational nature of responses
-
-<div align="center">
-  
-## 🛠️ System Architecture
-</div>
+## Architecture Overview
 
 ```mermaid
-graph TB
-    %% Client Layer
-    subgraph "Client Layer"
-        WI[Web Interface]
-        APIC[API Clients]
-    end
-
-    %% API Layer
-    subgraph "API Layer"
-        API[API Endpoints]
-        HE[Health Endpoints]
-        QE[Query Endpoints]
-        FE[File Processing Endpoints]
-        ME[Medical Term Detection]
-    end
-
-    %% Core Services
-    subgraph "Core Services"
-        QP[Query Processor]
-        FP[File Processor]
-        WS[Web Search Integration]
-    end
-
-    %% Model Layer
-    subgraph "Model Management"
-        ML[Model Loader]
-        IE[Inference Engine]
-        subgraph "Distribution Strategies"
-            MP[Model Parallelism]
-            PP[Pipeline Parallelism]
-            LO[Layer Offloading]
-        end
-    end
-    
-    %% Hardware Layer
-    subgraph "Hardware Acceleration"
-        CUDA[NVIDIA CUDA]
-        ROCM[AMD ROCm]
-        MPS[Apple Silicon]
-        NPU[Intel NPUs]
-        CPU[CPU Fallback]
-    end
-
-    %% External Services
-    subgraph "External Services"
-        subgraph "Medical Data Sources"
-            MAYO[Mayo Clinic]
-            CDC[CDC]
-            NIH[NIH]
-            WEBMD[WebMD]
-            PUBMED[PubMed]
-            WHO[World Health Org.]
-            REUTERS[Reuters Health] 
-        end
-        OCR[OCR Services]
-        PDF[PDF Processing]
-    end
-
-    %% Connections - Client to API
-    WI --> API
-    APIC --> API
-    
-    %% API Layer connections
-    API --> HE
-    API --> QE
-    API --> FE
-    API --> ME
-    
-    %% API to Core Services
-    QE --> QP
-    FE --> FP
-    QP --> WS
-    
-    %% Core Services to Model Management
-    QP --> ML
-    QP --> IE
-    FP --> ML
-    FP --> IE
-    
-    %% Model Management internal connections
-    ML --> MP
-    ML --> PP
-    ML --> LO
-    MP --> IE
-    PP --> IE
-    LO --> IE
-    
-    %% Hardware Acceleration
-    IE --> CUDA
-    IE --> ROCM
-    IE --> MPS
-    IE --> NPU
-    IE --> CPU
-    
-    %% External Services connections
-    WS --> MAYO
-    WS --> CDC
-    WS --> NIH
-    WS --> WEBMD
-    WS --> PUBMED
-    WS --> WHO
-    WS --> REUTERS 
-    FP --> OCR
-    FP --> PDF
+flowchart LR
+    UI["Web UI (self-hosted vendor + DOMPurify)"] -->|HTTPS / SSE| API["FastAPI /api/v1/*"]
+    API --> SEC["Middleware (Host/Origin, OIDC/RBAC/CSRF, RateLimit, CSP)"]
+    SEC --> SVC["Services (chat, documents, terms, retrieval)"]
+    SVC --> RET["Official APIs (PubMed, Europe PMC, MedlinePlus)"]
+    SVC --> VS["Embedded LanceDB"]
+    SVC --> REG["Provider Registry (Modes A / B / C / Mock)"]
+    REG --> LOCAL["Mode B: llama-server / vLLM / optional [local-torch]"]
+    REG --> HFR["Mode A: HF Router (non-PHI only)"]
+    REG --> HFE["Mode C: Dedicated HF Endpoint"]
 ```
 
-```mermaid 
-sequenceDiagram
-    participant User
-    participant WebUI as Web Interface
-    participant APILayer as API Endpoints
-    participant QueryProc as Query Processor
-    participant FileProc as File Processor
-    participant WebSearch as Web Search Integration
-    participant ModelMgmt as Model Management
-    participant InfEngine as Inference Engine
-    participant DistStrat as Distribution Strategies
-    participant HWAccel as Hardware Acceleration
-    participant ExtSrc as External Medical Sources
+Detailed diagrams and component contracts live in [docs/architecture.md](docs/architecture.md).
 
-    %% User submits a query
-    User->>WebUI: Enters medical query
-    WebUI->>APILayer: POST /api/query
-    APILayer->>QueryProc: Process query request
-    
-    %% Web search if enabled
-    alt Web search enabled
-        QueryProc->>WebSearch: Search for medical information
-        WebSearch->>ExtSrc: Query trusted medical websites
-        ExtSrc-->>WebSearch: Return medical information
-        WebSearch-->>QueryProc: Return search results
-        QueryProc->>QueryProc: Enhance prompt with web results
-    end
-    
-    %% Model processing
-    QueryProc->>ModelMgmt: Request model inference
-    ModelMgmt->>DistStrat: Apply distribution strategy
-    
-    %% Choose appropriate hardware acceleration
-    alt NVIDIA GPU Available
-        DistStrat->>HWAccel: Use CUDA acceleration
-    else AMD GPU Available
-        DistStrat->>HWAccel: Use ROCm acceleration
-    else Apple Silicon
-        DistStrat->>HWAccel: Use MPS acceleration
-    else Intel NPU
-        DistStrat->>HWAccel: Use Intel NPU acceleration
-    else
-        DistStrat->>HWAccel: Use CPU fallback
-    end
-    
-    %% Inference process
-    HWAccel-->>InfEngine: Hardware-accelerated processing
-    InfEngine-->>ModelMgmt: Return model response
-    ModelMgmt-->>QueryProc: Return formatted response
-    
-    %% Combine results
-    QueryProc-->>APILayer: Return combined results
-    APILayer-->>WebUI: Return JSON response
-    WebUI->>WebUI: Format response with Markdown
-    WebUI->>WebUI: Apply medical term highlighting
-    WebUI-->>User: Display formatted response
+## Deployment Modes & Model Profiles
 
-    %% Alternative flow for file upload
-    rect rgb(71, 73, 73)
-        Note over User,WebUI: File Upload Flow 
-        User->>WebUI: Uploads medical file
-        WebUI->>APILayer: POST /api/process-file
-        APILayer->>FileProc: Process uploaded file
-        
-        alt PDF Document
-            FileProc->>FileProc: Extract text and structure
-        else Image File
-            FileProc->>FileProc: Perform OCR
-        else CSV/JSON
-            FileProc->>FileProc: Parse data structure
-        else Text File
-            FileProc->>FileProc: Process plain text
-        end
-        
-        FileProc->>ModelMgmt: Request file analysis
-        ModelMgmt->>InfEngine: Generate analysis
-        InfEngine-->>ModelMgmt: Return analysis
-        ModelMgmt-->>FileProc: Return analysis results
-        FileProc-->>APILayer: Return processed results
-        APILayer-->>WebUI: Return JSON response
-        WebUI->>WebUI: Format file analysis results
-        WebUI-->>User: Display file analysis
-    end
-```
+Runtime Python version is single-sourced in [`.python-version`](.python-version) (`3.13`); `pyproject.toml` supports `>=3.12,<3.14`.
 
-<div align="center">
-  
-## 🚀 Quick Start
-</div>
+| Mode | `CLINICALGPT_EXECUTION_MODE` | Target Runtime | PHI Posture |
+| :--- | :--- | :--- | :--- |
+| **Mode B (default)** | `local_openai` | Local `llama-server` / `vLLM` / `SGLang` on loopback (`127.0.0.1:8080/v1`) | Local-only weights (`HF_HUB_OFFLINE=1`) |
+| **Mode B (embedded)** | `local_transformers` | Optional `[local-torch]` extra (`safetensors`, `trust_remote_code=False`) | Local-only weights |
+| **Mode A (opt-in)** | `hf_router` | `https://router.huggingface.co/v1` (third-party Inference Providers) | **De-identified / non-PHI only** unless BAA/DPA + ZDR |
+| **Mode C** | `hf_endpoint` | Dedicated private HF Inference Endpoint (`CLINICALGPT_HF_ENDPOINT_URL`) | Single-tenant cloud (subject to cloud BAA/DPA) |
+| **Test / CI** | `mock` | Deterministic in-process mock providers | Zero network / GPU |
+
+Profiles in [`models.toml`](models.toml):
+
+| Profile | Tier | Primary LLM | Notes |
+| :--- | :--- | :--- | :--- |
+| `local_8_16gb_haidef` *(default)* | 8–16 GB VRAM | `google/medgemma-2-E4B-it` (+ `google/medsiglip-448`) | Requires accepting HAI-DEF Terms & `HF_TOKEN` (`gated=auto`) |
+| `local_8_16gb_apache` | 8–16 GB VRAM | `Qwen/Qwen3.5-9B` | Fully ungated Apache-2.0 stack (no `HF_TOKEN` required) |
+| `local_cpu_4b` | CPU / low VRAM | `google/medgemma-1.5-4b-it` (fallback: `Qwen/Qwen3.5-4B`) | `granite-docling-258M` + `ncbi/MedCPT` |
+| `local_24gb` | 24 GB VRAM | `google/medgemma-2-26B-A4B-it` | `granite-docling-v2-2b` + `medsiglip-448` |
+| `remote_hf_router` | Remote (Mode A) | `Qwen/Qwen3.5-9B:deepinfra` (`27B` option) | Opt-in non-PHI queries only |
+
+See [docs/deployment-modes.md](docs/deployment-modes.md) for setup guides and switching instructions.
+
+## Quick Start
 
 ### Prerequisites
 
-- Python 3.12 or higher
-- PyTorch compatible hardware (GPU recommended)
-- Internet connection for web search features
-- **Microsoft C++ Build Tools**: Required on Windows for compiling certain Python packages with C extensions (e.g., some dependencies for advanced file processing). Download from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Ensure "C++ build tools" are selected during installation.
+- [`uv`](https://docs.astral.sh/uv/) (installs and manages Python from [`.python-version`](.python-version))
+- Optional local OpenAI-compatible inference server (`llama-server` or `vLLM`) for Mode B
+- Optional `HF_TOKEN` (fine-grained read token) if using gated HAI-DEF weights or Mode A
 
-### Installation
+### Install & Run
 
-1. Clone the repository:
 ```bash
-git clone [repository-url]
-cd mastersDegree-finalProject
+cp .env.example .env
+uv sync --frozen
+
+# Optional extras:
+# uv sync --frozen --extra office        # DOCX / PPTX / XLSX via docling
+# uv sync --frozen --extra local-torch   # Embedded PyTorch/Transformers runtime
+# uv sync --frozen --extra dev           # Tests, ruff, mypy, bandit, pip-audit
+
+# Check environment, models manifest, and optional endpoints
+uv run clinicalgpt doctor
+
+# Start loopback API server (http://127.0.0.1:8000)
+uv run clinicalgpt serve
 ```
 
-2. Run the setup script:
+### CLI Commands
+
+- `uv run clinicalgpt serve` — run the FastAPI/Uvicorn server (defaults to `127.0.0.1:8000`, fails closed on non-loopback bind without OIDC)
+- `uv run clinicalgpt doctor` — verify Python version, dependencies, `models.toml` invariants, vendor integrity, and configured endpoints
+- `uv run clinicalgpt clean` — remove stale project-local caches/temp files (never wipes global Hugging Face cache blindly)
+- `uv run clinicalgpt smoke` — run smoke checks against the configured runtime mode
+
+### Docker Usage
+
+Pre-fetch pinned model weights into `./hf_cache` for offline Mode B runs, configure `CLINICALGPT_OIDC_*` in `.env` (required because the container binds `0.0.0.0` behind Docker NAT and fails closed without OIDC), then start the hardened container (`read_only: true`, writable `clinicalgpt_lancedb` volume, non-root `10001:10001`, `cap_drop: ["ALL"]`, loopback port `127.0.0.1:8000`):
+
 ```bash
-run.bat
+docker compose up --build
+
+# Optional local GPU sidecar template (llama-server on internal-only llm_internal network):
+# Set CLINICALGPT_LOCAL_OPENAI_BASE_URL=http://llama-server:8080/v1 in .env
+docker compose --profile local-gpu up --build
 ```
 
-The script will:
-- Create a virtual environment
-- Install dependencies
-- Configure PyTorch for your hardware
-- Start the server
-- Open the web interface in your default browser
+## API Reference (`/api/v1/*`)
 
-### Using the Application
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /api/v1/health/live` | Minimal public liveness probe (`{"status":"ok"}`) |
+| `GET /api/v1/health/ready` | Provider readiness probe (HTTP `503` when unready) |
+| `GET /api/v1/health/info` | Service metadata & version summary (loopback/authenticated) |
+| `GET /api/v1/health/capabilities` | Runtime mode, profile, auth mode, and role availability (loopback/authenticated) |
+| `GET /api/v1/auth/me` | Current session principal, roles, CSRF token, and persistence availability |
+| `GET /api/v1/auth/login` | Begin OIDC Authorization Code + PKCE (S256) login redirect |
+| `GET /api/v1/auth/callback` | Verify state/nonce/JWKS and issue `HttpOnly; Secure; SameSite=Strict` session |
+| `POST /api/v1/auth/logout` | Revoke session (CSRF-protected; optional history wipe) |
+| `POST /api/v1/chat` | Structured medical Q&A (JSON or SSE stream, `search_web` defaults `false`, `persist` defaults `false`) |
+| `POST /api/v1/documents` | Bounded document/image upload, magic-byte validation, OCR, table & chunk extraction (`uploader` role) |
+| `POST /api/v1/terms` | Biomedical NER entity extraction with optional LLM fallback |
+| `GET /api/v1/conversations` | List current user's encrypted saved conversations (when persistence enabled + opted in) |
+| `GET /api/v1/conversations/{id}` | Retrieve one user-scoped encrypted conversation |
+| `DELETE /api/v1/conversations/{id}` | Permanently delete one saved conversation (CSRF-protected) |
+| `DELETE /api/v1/conversations` | Clear all saved conversations for the current user (CSRF-protected) |
 
-Access the web interface at http://localhost:5000 in your browser. The interface will open automatically when using run.bat.
-
-<div align="center">
-  
-## 🔧 Configuration
-</div>
-
-### Environment Variables
-
-- `FLASK_DEBUG`: Enable/disable debug mode
-- `PORT`: Server port (default: 5000)
-- `MODEL_PATH`: Path to the model (default: HPAI-BSC/Llama3.1-Aloe-Beta-8B)
-- `USE_INTEL_NPU`: Enable Intel NPU acceleration
-- `USE_AMD_NPU`: Enable AMD NPU acceleration
-
-### Trusted Domains
-
-Edit `config.ini` to modify the list of trusted medical sources.
-
-<div align="center">
-  
-## 🎯 Key Components
-</div>
-
-### Server (`server/`)
-- Flask-based REST API
-- Model management and inference
-  - Modular design with Strategy pattern for model distribution
-  - Support for model parallelism, pipeline parallelism, and partial offloading
-- File processing and analysis
-- Web search integration
-
-### Utils (`utils/`)
-- Web scraping functionality
-  - Modular architecture with provider-specific implementations
-  - Trusted domain verification
-- File processing utilities
-  - Support for various document formats
-  - Medical term extraction
-- Medical term detection
-- Text analysis tools
-
-### Code Organization
-- **Modular Architecture**: Components are organized into focused, reusable modules
-- **Strategy Pattern**: Used for model distribution across different hardware setups
-- **Legacy Support**: Backward compatibility layers for evolving interfaces
-- **Clear Separation of Concerns**: Each module handles specific functionality
-
-<div align="center">
-  
-## 📝 API Reference
-</div>
-
-### Endpoints
-
-- `GET /api/health`: Server health check
-- `POST /api/query`: Process medical queries
-- `POST /api/process-file`: Analyze medical files
-- `GET /api/device-info`: Hardware acceleration info
-- `GET /api/info`: API capabilities and status
-
-### Sample Request
+Sample request:
 
 ```json
-POST /api/query
+POST /api/v1/chat
 {
-    "query": "What are the symptoms of type 2 diabetes?",
-    "search_web": true
+  "query": "Summarize lifestyle interventions for type 2 diabetes.",
+  "search_web": false,
+  "persist": false,
+  "stream": false
 }
 ```
 
-<div align="center">
-  
-## 🔐 Security
-</div>
+## Security & Privacy Summary
 
-- Content validation and sanitization
-- Trusted domain verification
-- Input length restrictions
-- Error handling and logging
-- Medical disclaimer and usage limitations clearly stated
+- **Loopback default & fail-closed networking** — binding outside `127.0.0.1`/`localhost`/`::1` refuses to start unless `CLINICALGPT_AUTH_MODE=oidc` is configured; `debug=true` is rejected on non-loopback hosts.
+- **OIDC / RBAC / CSRF** — Authorization Code + PKCE (S256), JWKS verification, `reader` / `uploader` / `admin` roles, `HttpOnly; Secure; SameSite=Strict` cookies, and CSRF tokens.
+- **Privacy-first history** — ephemeral in-memory chat by default (zero `localStorage`, `sessionStorage`, or `IndexedDB` chat content). Optional SQLite persistence uses AES-256-GCM envelope encryption with HKDF-SHA256 per-user/record subkeys and key rotation (admin-enabled **and** user opted-in; disabled by default).
+- **Zero PHI in logs or default outbound requests** — structured JSON logging to `stdout` without queries, responses, OCR text, or filenames; `Cache-Control: no-store` on `/api/v1/*`; strict SSRF-safe HTTPS allowlist with IP pinning.
+- **Strict frontend CSP** — self-hosted assets only, DOMPurify sanitization, zero `unsafe-inline` / `unsafe-eval` for scripts.
 
-<div align="center">
-  
-## 🤝 Contributing
-</div>
+Full threat model and controls: [docs/security-model.md](docs/security-model.md).
 
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Push to the branch
-5. Submit a pull request
+## Development & Verification
 
-<div align="center">
-  
-## 📜 License
-</div>
+```bash
+uv sync --frozen --extra dev
+uv run ruff format --check src tests
+uv run ruff check src tests
+uv run mypy src
+uv run pytest -m "not live" --cov
+uv run python scripts/verify-vendor.py
+bash scripts/check-upstream-drift.sh --offline
+```
 
-This project is licensed under the CCv1 License - see the [LICENSE](LICENSE) file for details.
+## Project References
 
-<div align="center">
-  
-## 🙏 Acknowledgments
-</div>
+- [Original project presentation slides (Canva, view-only shortcut)](mastersDegree-finalYearProject.pptx.url)
 
-- Hugging Face for model hosting
-- Trusted medical sources (NIH, CDC, Mayo Clinic, WHO, Reuters, etc.) // Added Reuters
-- Open-source medical research community
+## License & Notices
 
-<!-- ## 📞 Support
-
-For support and questions:
-- Create an issue in the repository
-- Check existing documentation
-- Review closed issues for solutions
-
-## 🔄 Updates and Maintenance
-
-- Regular model updates
-- Security patches
-- Feature additions
-- Bug fixes -->
----
-<div align="center">
-    made with ❤️ by SUMAN & GEET
-</div>
+- **Original project material** (prior to `main-alt` modernization): **CC0-1.0 Universal** — see [`LICENSE`](LICENSE).
+- **Newly developed application code** on `main-alt` (`src/clinicalgpt/`, `tests/`, scripts, CI): **Apache License, Version 2.0** — see [`LICENSE-APACHE`](LICENSE-APACHE).
+- **Summary & third-party terms** (including pinned Hugging Face models, official medical APIs, Python packages, frontend assets, and **HAI-DEF Section 3.2 pass-through terms**): see [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

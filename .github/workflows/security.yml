@@ -1,0 +1,122 @@
+name: Security
+
+on:
+  push:
+    branches: ["main-alt"]
+  pull_request:
+    branches: ["main-alt"]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-audit-and-bandit:
+    name: pip-audit & Bandit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Sync locked dependencies (dev)
+        run: uv sync --frozen --extra dev
+
+      - name: Export frozen requirements & run pip-audit
+        run: |
+          uv export --frozen --no-dev --no-hashes --format requirements-txt --output-file /tmp/requirements-runtime.txt
+          uv run pip-audit --strict --disable-pip --requirement /tmp/requirements-runtime.txt
+          rm -f /tmp/requirements-runtime.txt
+
+      - name: Run Bandit SAST
+        run: uv run bandit -r src -ll
+
+  osv-scanner:
+    name: OSV-Scanner (uv.lock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download & verify osv-scanner v2.8.0
+        env:
+          OSV_VERSION: "v2.8.0"
+          OSV_SHA256: "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
+        run: |
+          curl -fsSL -o /tmp/osv-scanner "https://github.com/google/osv-scanner/releases/download/${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  /tmp/osv-scanner" | sha256sum -c -
+          chmod 0755 /tmp/osv-scanner
+
+      - name: Scan uv.lock for known vulnerabilities
+        run: /tmp/osv-scanner scan --lockfile uv.lock
+
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.190.0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Semgrep rulesets
+        run: |
+          semgrep scan --error --metrics=off \
+            --config p/python \
+            --config p/fastapi \
+            --config p/javascript \
+            --config p/owasp-top-ten \
+            --exclude src/clinicalgpt/static/vendor \
+            src tests
+
+  gitleaks:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download & verify gitleaks v8.30.1
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -fsSL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          chmod 0755 /tmp/gitleaks
+
+      - name: Scan git history for secrets
+        run: /tmp/gitleaks detect --source . --redact --no-banner --exit-code 1
