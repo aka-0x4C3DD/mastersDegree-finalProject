@@ -102,6 +102,34 @@ def test_conversations_empty_when_persistence_disabled(api_client: TestClient) -
     assert api_client.get("/api/v1/conversations/missing").status_code == 404
 
 
+def test_oversized_upload_returns_413_and_malformed_chat_returns_422(
+    mock_providers: ProviderRegistry,
+) -> None:
+    from clinicalgpt.config.settings import AuthMode, ExecutionMode, SecurityConfig, UploadConfig
+
+    tight_settings = Settings(
+        execution_mode=ExecutionMode.MOCK,
+        auth_mode=AuthMode.LOCAL_LOOPBACK,
+        upload=UploadConfig(max_bytes=1024),
+        security=SecurityConfig(
+            host="127.0.0.1",
+            port=8000,
+            allowed_hosts=("127.0.0.1", "localhost"),
+            allowed_origins=("http://127.0.0.1:8000",),
+        ),
+    )
+    app = create_app(tight_settings, providers=mock_providers)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        too_big = client.post(
+            "/api/v1/documents",
+            files={"file": ("big.txt", b"a" * 2048, "text/plain")},
+        )
+        assert too_big.status_code == 413
+        bad_payload = client.post("/api/v1/chat", json={"unknown_field": "x"})
+        assert bad_payload.status_code == 422
+        assert bad_payload.json()["code"] == "validation_error"
+
+
 class _AssetLinkParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()

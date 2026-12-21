@@ -60,3 +60,13 @@ def test_cli_smoke_mock_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     res = runner.invoke(app, ["smoke"])
     assert res.exit_code == 0
     assert "llm_ready: True" in res.output
+
+
+def test_cli_smoke_offline_unreachable_local_openai(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("CLINICALGPT_EXECUTION_MODE", "local_openai")
+    # Use a guaranteed-closed loopback port (0 is invalid for connect / immediately refused)
+    monkeypatch.setenv("CLINICALGPT_LOCAL_OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    res = runner.invoke(app, ["smoke"])
+    assert res.exit_code == 1
+    assert "llm_ready: False" in res.output

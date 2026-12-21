@@ -337,3 +337,45 @@ def test_rbac_csrf_origin_host_and_logout_enforcement() -> None:
     )
     assert logout.status_code == 200
     assert client.get("/reader").status_code == 401
+
+
+def test_set_session_cookies_emits_strict_security_attributes() -> None:
+    app, _ = _build_test_oidc_app()
+    client = TestClient(app, base_url="https://app.example.org")
+    resp = client.get("/test-login/reader")
+    set_cookies = resp.headers.get_list("set-cookie")
+    session_hdr = next(h for h in set_cookies if h.startswith("__Host-clinicalgpt_session="))
+    csrf_hdr = next(h for h in set_cookies if h.startswith("__Host-clinicalgpt_csrf="))
+    assert "HttpOnly" in session_hdr
+    assert "Secure" in session_hdr
+    assert "SameSite=strict" in session_hdr
+    assert "Path=/" in session_hdr
+    assert "Secure" in csrf_hdr
+    assert "SameSite=strict" in csrf_hdr
+    assert "HttpOnly" not in csrf_hdr
+
+
+async def test_oidc_rejects_cross_host_discovery_endpoint() -> None:
+    key, jwks_doc = _make_rsa_key_and_jwks()
+
+    def bad_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": ISSUER,
+                    "authorization_endpoint": "https://evil.example/authorize",
+                    "token_endpoint": f"{ISSUER}/token",
+                    "jwks_uri": f"{ISSUER}/jwks",
+                },
+            )
+        return httpx.Response(200, json=jwks_doc)
+
+    cfg = OIDCConfig(issuer_url=ISSUER, client_id=CLIENT_ID, redirect_uri=REDIRECT_URI)
+    async with OIDCClient(
+        cfg, transport=httpx.MockTransport(bad_handler), pin_resolved_ip=False
+    ) as client:
+        client._egress._resolver = lambda host, port: ["93.184.216.34"]
+        with pytest.raises(OIDCError, match="host does not match"):
+            await client.discover()
+    _ = key

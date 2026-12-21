@@ -142,3 +142,27 @@ def test_sqlite_encrypted_session_store_and_ephemeral_chat_store(tmp_path: Path)
     sessions.delete(rec.session_id)
     assert sessions.get(rec.session_id) is None
     sessions.close()
+
+
+def test_sqlite_store_rejects_symlink_and_enforces_session_expiry(tmp_path: Path) -> None:
+    real_db = tmp_path / "real.sqlite3"
+    real_db.write_bytes(b"")
+    link_db = tmp_path / "link.sqlite3"
+    link_db.symlink_to(real_db)
+
+    cipher = EnvelopeCipher(active_key_id="v1", keyring={"v1": os.urandom(32)})
+    with pytest.raises(ValueError, match="symlink"):
+        SQLiteEncryptedChatStore(link_db, cipher)
+    with pytest.raises(ValueError, match="symlink"):
+        SQLiteEncryptedSessionStore(link_db, cipher)
+
+    session_db = tmp_path / "exp_sessions.sqlite3"
+    with SQLiteEncryptedSessionStore(session_db, cipher) as sessions:
+        rec = sessions.create(user_id="alice", roles=frozenset({Role.READER}), ttl_seconds=1)
+        sessions._conn.execute(
+            "UPDATE encrypted_sessions SET expires_at = ? WHERE session_id = ?",
+            (time.time() - 5, rec.session_id),
+        )
+        sessions._conn.commit()
+        assert sessions.get(rec.session_id) is None
+        assert sessions.update_persistence_opt_in(rec.session_id, True) is False

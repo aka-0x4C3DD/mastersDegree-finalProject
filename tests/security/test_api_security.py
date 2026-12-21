@@ -40,6 +40,12 @@ def test_invalid_host_rejected(api_client: TestClient) -> None:
     assert resp.headers["x-content-type-options"] == "nosniff"
 
 
+def _set_client_cookies(client: TestClient, cookies: dict[str, str]) -> None:
+    client.cookies.clear()
+    for name, value in cookies.items():
+        client.cookies.set(name, value)
+
+
 def test_oidc_rbac_csrf_isolation_and_logout_wipe(
     oidc_env: tuple[TestClient, SQLiteEncryptedSessionStore, SQLiteEncryptedChatStore, str, str],
     sample_pdf_bytes: bytes,
@@ -54,76 +60,100 @@ def test_oidc_rbac_csrf_isolation_and_logout_wipe(
     uploader_headers, uploader_cookies = _auth_headers_and_cookies(session_store, uploader_sid)
 
     # Missing CSRF rejected on POST and DELETE
-    assert (
-        client.post(
-            "/api/v1/chat",
-            json={"query": "hello"},
-            cookies={"clinicalgpt_session": reader_sid},
-        ).status_code
-        == 403
-    )
-    assert (
-        client.delete(
-            "/api/v1/conversations",
-            cookies={"clinicalgpt_session": reader_sid},
-        ).status_code
-        == 403
-    )
+    _set_client_cookies(client, {"clinicalgpt_session": reader_sid})
+    assert client.post("/api/v1/chat", json={"query": "hello"}).status_code == 403
+    assert client.delete("/api/v1/conversations").status_code == 403
 
     # RBAC: reader cannot upload documents, uploader can
+    _set_client_cookies(client, reader_cookies)
     assert (
         client.post(
             "/api/v1/documents",
             files={"file": ("doc.pdf", sample_pdf_bytes, "application/pdf")},
             headers=reader_headers,
-            cookies=reader_cookies,
         ).status_code
         == 403
     )
+    _set_client_cookies(client, uploader_cookies)
     assert (
         client.post(
             "/api/v1/documents",
             files={"file": ("doc.pdf", sample_pdf_bytes, "application/pdf")},
             headers=uploader_headers,
-            cookies=uploader_cookies,
         ).status_code
         == 200
     )
 
     # Per-user encrypted persistence isolation
+    _set_client_cookies(client, reader_cookies)
     chat_resp = client.post(
         "/api/v1/chat",
         json={"query": "What is asthma?", "persist": True},
         headers=reader_headers,
-        cookies=reader_cookies,
     )
     assert chat_resp.status_code == 200
     conv_id = chat_resp.json()["conversation_id"]
     assert chat_resp.json()["persisted"] is True
 
     # Bob cannot read or delete Alice's conversation
-    assert (
-        client.get(f"/api/v1/conversations/{conv_id}", cookies=uploader_cookies).status_code == 404
-    )
+    _set_client_cookies(client, uploader_cookies)
+    assert client.get(f"/api/v1/conversations/{conv_id}").status_code == 404
     assert (
         client.delete(
             f"/api/v1/conversations/{conv_id}",
             headers=uploader_headers,
-            cookies=uploader_cookies,
         ).status_code
         == 404
     )
 
     # Logout with wipe_history=true revokes session and deletes Alice's encrypted records
+    _set_client_cookies(client, reader_cookies)
     logout_resp = client.post(
         "/api/v1/auth/logout?wipe_history=true",
         headers=reader_headers,
-        cookies=reader_cookies,
     )
     assert logout_resp.status_code == 200
     assert logout_resp.json()["wiped_conversations"] == 1
     assert session_store.get(reader_sid) is None
     assert chat_store.list_conversations("alice-reader") == []
+
+    # Revoked session cannot access conversations or chat
+    _set_client_cookies(client, reader_cookies)
+    assert client.get("/api/v1/conversations").status_code == 401
+    assert (
+        client.post(
+            "/api/v1/chat", json={"query": "after logout"}, headers=reader_headers
+        ).status_code
+        == 401
+    )
+
+    # Cross-origin request is blocked by Origin/CORS policy
+    _set_client_cookies(client, uploader_cookies)
+    bad_origin_resp = client.post(
+        "/api/v1/chat",
+        json={"query": "cross origin"},
+        headers={
+            "X-CSRF-Token": uploader_headers["X-CSRF-Token"],
+            "Origin": "https://evil.example.org",
+        },
+    )
+    assert bad_origin_resp.status_code == 403
+    client.cookies.clear()
+
+
+def test_expired_session_rejected_and_purged(
+    oidc_env: tuple[TestClient, SQLiteEncryptedSessionStore, SQLiteEncryptedChatStore, str, str],
+) -> None:
+    client, session_store, _chat_store, _reader_sid, _uploader_sid = oidc_env
+    expired = session_store.create(
+        user_id="expired-user",
+        roles=frozenset(),
+        ttl_seconds=-1,
+    )
+    _set_client_cookies(client, {"clinicalgpt_session": expired.session_id})
+    assert client.get("/api/v1/conversations").status_code == 401
+    assert session_store.get(expired.session_id) is None
+    client.cookies.clear()
 
 
 def test_sanitized_500_leaks_no_raw_exception_message(

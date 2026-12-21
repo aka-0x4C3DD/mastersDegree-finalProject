@@ -76,6 +76,27 @@ def test_private_temp_dir_permissions_and_cleanup() -> None:
     assert captured_file is not None and not captured_file.exists()
 
 
+def test_private_temp_dir_cleans_up_on_exception() -> None:
+    captured_dir = None
+    captured_file = None
+    with pytest.raises(RuntimeError, match="boom"), private_temp_dir() as tmp:
+        captured_dir = tmp
+        captured_file = write_private_temp_file(tmp, ".pdf", b"%PDF-1.7")
+        raise RuntimeError("boom")
+
+    assert captured_dir is not None and not captured_dir.exists()
+    assert captured_file is not None and not captured_file.exists()
+
+
+def test_rejects_mismatched_content_type_and_corrupt_image() -> None:
+    with pytest.raises(UploadValidationError, match="Content-Type"):
+        validate_upload("note.txt", b"hello", declared_content_type="application/pdf")
+    with pytest.raises(UploadValidationError, match="could not be verified"):
+        validate_upload("broken.png", b"\x89PNG\r\n\x1a\ncorrupt-payload")
+    with pytest.raises(UploadValidationError, match="empty"):
+        validate_upload("empty.txt", b"")
+
+
 def test_sanitize_filename_strips_traversal() -> None:
     assert sanitize_filename("../../../etc/passwd") == "passwd"
     assert sanitize_filename("...") == "upload"

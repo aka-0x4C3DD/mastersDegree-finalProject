@@ -277,3 +277,87 @@ def test_models_toml_and_safe_load_kwargs_enforce_invariants() -> None:
     )
     with pytest.raises(ValueError, match="trust_remote_code"):
         validate_model_entry(bad_entry)
+
+
+def test_resolve_dtype_kwarg_supports_transformers_v4_and_v5() -> None:
+    from clinicalgpt.providers.local_transformers.runtime import resolve_dtype_kwarg
+
+    class _V5Model:
+        @classmethod
+        def from_pretrained(cls, repo_id: str, *, dtype: object = None) -> None:
+            return None
+
+    class _V4Model:
+        @classmethod
+        def from_pretrained(cls, repo_id: str, *, torch_dtype: object = None) -> None:
+            return None
+
+    assert resolve_dtype_kwarg(_V5Model, "bf16") == {"dtype": "bf16"}
+    assert resolve_dtype_kwarg(_V4Model, "bf16") == {"torch_dtype": "bf16"}
+
+
+@pytest.mark.asyncio
+async def test_hf_router_llm_timeout_empty_response_and_cancellation() -> None:
+    import asyncio
+
+    from clinicalgpt.providers.base import ProviderNotReadyError
+
+    def empty_handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"choices": []})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(empty_handler)) as http_client:
+        oai = build_openai_client(
+            base_url="https://router.huggingface.co/v1",
+            api_key="hf_tok",
+            http_client=http_client,
+        )
+        llm = HFRouterLLMProvider(client=oai, model_id="Qwen/test", max_attempts=1)
+        with pytest.raises(ProviderNotReadyError, match="empty completion"):
+            await llm.generate([ChatMessage(role="user", content="Hi")])
+
+    def timeout_handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("timed out", request=request)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(timeout_handler)) as http_client:
+        oai = build_openai_client(
+            base_url="https://router.huggingface.co/v1",
+            api_key="hf_tok",
+            http_client=http_client,
+        )
+        llm = HFRouterLLMProvider(client=oai, model_id="Qwen/test", max_attempts=1)
+        with pytest.raises(ProviderNotReadyError, match="LLM provider request failed"):
+            await llm.generate([ChatMessage(role="user", content="Hi")])
+
+    def cancel_handler(_request: httpx2.Request) -> httpx2.Response:
+        raise asyncio.CancelledError()
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(cancel_handler)) as http_client:
+        oai = build_openai_client(
+            base_url="https://router.huggingface.co/v1",
+            api_key="hf_tok",
+            http_client=http_client,
+        )
+        llm = HFRouterLLMProvider(client=oai, model_id="Qwen/test", max_attempts=1)
+        with pytest.raises(asyncio.CancelledError):
+            await llm.generate([ChatMessage(role="user", content="Hi")])
+
+
+@pytest.mark.asyncio
+async def test_hf_router_llm_stream_error_and_offline_local_health() -> None:
+    from clinicalgpt.providers.base import ProviderNotReadyError
+
+    def boom_handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(502, json={"error": "bad gateway"})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(boom_handler)) as http_client:
+        oai = build_openai_client(
+            base_url="http://127.0.0.1:8080/v1",
+            api_key=None,
+            require_https=False,
+            http_client=http_client,
+        )
+        llm = LocalOpenAILLMProvider(client=oai, model_id="local/model", max_attempts=1)
+        health = await llm.health()
+        assert health.ready is False
+        with pytest.raises(ProviderNotReadyError):
+            _ = [chunk async for chunk in llm.stream([ChatMessage(role="user", content="Hi")])]
