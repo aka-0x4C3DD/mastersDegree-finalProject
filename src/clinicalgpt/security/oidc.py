@@ -19,7 +19,7 @@ from joserfc.errors import JoseError
 
 from clinicalgpt.config.settings import OIDCConfig, is_loopback_host
 from clinicalgpt.schemas.auth import Role
-from clinicalgpt.security.egress import SafeEgressClient
+from clinicalgpt.security.egress import EgressError, SafeEgressClient
 from clinicalgpt.security.stores import SessionRecord, SessionStore
 
 _ALLOWED_JWT_ALGS: tuple[str, ...] = ("RS256", "RS384", "RS512", "ES256", "ES384")
@@ -154,11 +154,15 @@ class OIDCClient:
 
         issuer = self._config.issuer_url.rstrip("/")
         url = f"{issuer}/.well-known/openid-configuration"
-        raw = await self._egress.get_bytes(url)
         try:
+            raw = await self._egress.get_bytes(url)
             doc = json.loads(raw.decode("utf-8"))
+        except EgressError as exc:
+            raise OIDCError("OIDC discovery unavailable") from exc
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise OIDCError("OIDC discovery document is invalid JSON") from exc
+        if not isinstance(doc, dict):
+            raise OIDCError("OIDC discovery document must be an object")
 
         reported_issuer = str(doc.get("issuer", "")).rstrip("/")
         if reported_issuer != issuer:
@@ -184,8 +188,8 @@ class OIDCClient:
             return self._key_set
 
         discovery = await self.discover()
-        raw = await self._egress.get_bytes(discovery.jwks_uri)
         try:
+            raw = await self._egress.get_bytes(discovery.jwks_uri)
             jwks_doc = json.loads(raw.decode("utf-8"))
             key_set = jwk.KeySet.import_key_set(jwks_doc)
         except Exception as exc:
@@ -237,7 +241,7 @@ class OIDCClient:
             self._prune_pending_locked(now)
             matched_key: str | None = None
             for candidate in list(self._pending):
-                if hmac.compare_digest(candidate, state):
+                if state.isascii() and hmac.compare_digest(candidate, state):
                     matched_key = candidate
                     break
             if matched_key is None:
@@ -273,7 +277,7 @@ class OIDCClient:
             )
         except httpx.HTTPError as exc:
             raise OIDCError(f"Token endpoint request failed: {type(exc).__name__}") from exc
-        if resp.status_code >= 400:
+        if not resp.is_success:
             raise OIDCError(f"Token endpoint returned HTTP {resp.status_code}")
         try:
             payload = resp.json()
@@ -300,6 +304,11 @@ class OIDCClient:
             raise OIDCError("ID token signature verification failed") from exc
 
         claims = dict(token.claims)
+        actual_nonce = claims.get("nonce")
+        if not isinstance(actual_nonce, str) or not hmac.compare_digest(
+            actual_nonce.encode(), expected_nonce.encode()
+        ):
+            raise OIDCError("ID token nonce mismatch")
         claims_registry = jwt.JWTClaimsRegistry(
             now=now,
             leeway=30,
@@ -315,9 +324,6 @@ class OIDCClient:
         except JoseError as exc:
             raise OIDCError(f"ID token claims validation failed: {type(exc).__name__}") from exc
 
-        actual_nonce = str(claims.get("nonce", ""))
-        if not hmac.compare_digest(actual_nonce, expected_nonce):
-            raise OIDCError("ID token nonce mismatch")
         return claims
 
     async def complete_callback(

@@ -597,8 +597,8 @@
 
         const intro = document.createElement('p');
         intro.textContent =
-            'Ask evidence-based medical questions or upload a supported clinical document for analysis. ' +
-            'Chats remain ephemeral in memory unless you sign in and opt into encrypted history.';
+            'Ask a medical education question or attach a synthetic document. ' +
+            'Select a sample prompt below to get started. Always check the answer against the original sources.';
         body.appendChild(intro);
 
         const note = document.createElement('p');

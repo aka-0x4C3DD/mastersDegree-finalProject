@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from clinicalgpt.config.settings import Settings
+from clinicalgpt.config.settings import ExecutionMode, Settings
 from clinicalgpt.providers.registry import build_provider_registry
 from clinicalgpt.schemas.chat import ChatMessage
 
@@ -14,6 +14,7 @@ from clinicalgpt.schemas.chat import ChatMessage
 @pytest.mark.asyncio
 async def test_live_configured_llm_smoke() -> None:
     settings = Settings()
+    assert settings.execution_mode != ExecutionMode.MOCK, "Select a real backend for live tests"
     registry = build_provider_registry(settings)
     try:
         health = await registry.probe_health()

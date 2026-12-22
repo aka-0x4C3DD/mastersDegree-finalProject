@@ -31,7 +31,7 @@ def parse_csv_bytes(
     max_chars: int = 200_000,
 ) -> ParsedCSV:
     """Parse UTF-8 CSV streaming row-by-row with strict row/col/byte caps."""
-    if b"\x00" in data[:4096]:
+    if b"\x00" in data:
         raise ParseError("Binary content is not valid CSV")
     try:
         decoded = data.decode("utf-8-sig")
@@ -55,24 +55,24 @@ def parse_csv_bytes(
                 if not any("columns" in w for w in warnings):
                     warnings.append(f"CSV columns truncated to {max_cols}.")
             max_seen_cols = max(max_seen_cols, len(raw_row))
+            cleaned = [cell.strip() for cell in raw_row]
             if idx == 0:
-                headers = [cell.strip() for cell in raw_row]
-                line = " | ".join(headers)
-                if len(line) <= char_budget:
-                    rendered_lines.append(line)
-                    char_budget -= len(line) + 1
-                continue
-            if len(rows) >= max_rows:
+                headers = cleaned
+            elif len(rows) >= max_rows:
                 truncated = True
                 warnings.append(f"CSV rows truncated to {max_rows}.")
                 break
-            cleaned = [cell.strip() for cell in raw_row]
-            rows.append(cleaned)
+            else:
+                rows.append(cleaned)
+            if char_budget < 0:
+                continue
             line = " | ".join(cleaned)
-            if len(line) + 1 <= char_budget:
+            needed = len(line) + int(bool(rendered_lines))
+            if needed <= char_budget:
                 rendered_lines.append(line)
-                char_budget -= len(line) + 1
-            elif not any("characters" in w for w in warnings):
+                char_budget -= needed
+            else:
+                char_budget = -1
                 truncated = True
                 warnings.append(f"CSV text preview truncated to {max_chars} characters.")
     except csv.Error as exc:

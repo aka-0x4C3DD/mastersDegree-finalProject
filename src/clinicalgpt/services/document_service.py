@@ -23,7 +23,6 @@ from clinicalgpt.schemas.documents import (
 from clinicalgpt.security.clinical_safety import build_safety_banner
 from clinicalgpt.security.logging import get_logger
 from clinicalgpt.security.uploads import (
-    UploadValidationError,
     private_temp_dir,
     validate_upload,
     write_private_temp_file,
@@ -183,11 +182,7 @@ class DocumentService:
             if extracted_text:
                 chunks = chunk_text(extracted_text, page_number=1, doc_prefix=rid[:8])
 
-        elif ext in {".docx", ".pptx", ".xlsx"}:
-            if not allow_office:
-                raise UploadValidationError(
-                    "Office document parsing requires optional extra: uv sync --extra office"
-                )
+        else:  # validate_upload only admits Office files when the extra is installed.
             raw_md = await asyncio.to_thread(_convert_office_with_docling_sync, validated.data, ext)
             extracted_text = raw_md[: self._config.max_text_chars]
             chunks = chunk_text(extracted_text, doc_prefix=rid[:8])

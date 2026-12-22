@@ -56,6 +56,8 @@ class LocalBioNERProvider:
         device_arg: int | str = (
             0 if self._device_info.device == "cuda" else self._device_info.device
         )
+        # Publish the full set together so an interrupted load can be retried.
+        pipelines: list[tuple[ModelEntry, Any]] = []
         for entry in self._entries:
             tok_kwargs = build_tokenizer_kwargs(entry, hf_token=self._hf_token)
             tok_kwargs.pop("revision", None)
@@ -89,7 +91,8 @@ class LocalBioNERProvider:
                 aggregation_strategy="simple",
                 device=device_arg,
             )
-            self._pipelines.append((entry, ner_pipe))
+            pipelines.append((entry, ner_pipe))
+        self._pipelines = pipelines
         return self._pipelines
 
     def _extract_sync(self, text: str) -> list[MedicalEntity]:

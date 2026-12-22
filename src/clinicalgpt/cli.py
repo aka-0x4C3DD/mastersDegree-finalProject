@@ -94,9 +94,7 @@ async def _probe_openai_endpoint(url: str, *, timeout_s: float = 3.0) -> str:
 
 @app.command()
 def doctor(
-    manifest: Annotated[Path, typer.Option(help="Path to models.toml manifest.")] = Path(
-        "models.toml"
-    ),
+    manifest: Annotated[Path | None, typer.Option(help="Override the configured manifest.")] = None,
     check_endpoints: Annotated[
         bool, typer.Option(help="Probe configured local/remote endpoint reachability.")
     ] = True,
@@ -117,7 +115,7 @@ def doctor(
         raise typer.Exit(code=1) from exc
 
     try:
-        loaded = load_models_manifest(manifest)
+        loaded = load_models_manifest(manifest or settings.models_manifest)
         profile = loaded.get_profile(settings.model_profile)
         typer.echo(
             f"models.toml:    OK ({len(profile.models)} pinned entries, "

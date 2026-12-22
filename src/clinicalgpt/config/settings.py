@@ -63,7 +63,7 @@ def decode_base64_key(encoded: str, *, key_name: str = "key") -> bytes:
     cleaned = encoded.strip()
     padded = cleaned + "=" * (-len(cleaned) % 4)
     try:
-        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        raw = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
     except Exception as exc:
         raise ValueError(f"{key_name} is not valid base64url") from exc
     if len(raw) != 32:
@@ -190,6 +190,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="CLINICALGPT_",
         env_nested_delimiter="__",
+        hide_input_in_errors=True,
         extra="ignore",
         frozen=True,
     )
@@ -236,6 +237,8 @@ class Settings(BaseSettings):
     retrieval_connect_timeout_s: float | None = None
     retrieval_read_timeout_s: float | None = None
     retrieval_max_response_bytes: int | None = None
+    ncbi_tool: str | None = None
+    ncbi_email: str | None = None
     upload_max_bytes: int | None = None
     upload_max_pdf_pages: int | None = None
     upload_max_pdf_dpi: int | None = None
@@ -285,7 +288,11 @@ class Settings(BaseSettings):
                 merged[k] = SecretStr(v)
             sec_updates["keyring"] = merged
         if sec_updates:
-            object.__setattr__(self, "security", self.security.model_copy(update=sec_updates))
+            object.__setattr__(
+                self,
+                "security",
+                SecurityConfig.model_validate(self.security.model_dump() | sec_updates),
+            )
 
         pers_updates: dict[str, object] = {}
         if self.persistence_enabled is not None:
@@ -298,7 +305,11 @@ class Settings(BaseSettings):
             pers_updates["sqlite_path"] = self.persistence_sqlite_path
         if pers_updates:
             object.__setattr__(
-                self, "chat_persistence", self.chat_persistence.model_copy(update=pers_updates)
+                self,
+                "chat_persistence",
+                ChatPersistenceConfig.model_validate(
+                    self.chat_persistence.model_dump() | pers_updates
+                ),
             )
 
         ret_updates: dict[str, object] = {}
@@ -310,8 +321,16 @@ class Settings(BaseSettings):
             ret_updates["read_timeout_s"] = self.retrieval_read_timeout_s
         if self.retrieval_max_response_bytes is not None:
             ret_updates["max_response_bytes"] = self.retrieval_max_response_bytes
+        if self.ncbi_tool is not None:
+            ret_updates["ncbi_tool"] = self.ncbi_tool
+        if self.ncbi_email is not None:
+            ret_updates["ncbi_email"] = self.ncbi_email
         if ret_updates:
-            object.__setattr__(self, "retrieval", self.retrieval.model_copy(update=ret_updates))
+            object.__setattr__(
+                self,
+                "retrieval",
+                RetrievalConfig.model_validate(self.retrieval.model_dump() | ret_updates),
+            )
 
         # Mirror standard NCBI_API_KEY env var when nested retrieval key is not set
         import os
@@ -339,7 +358,9 @@ class Settings(BaseSettings):
         if self.upload_max_json_depth is not None:
             up_updates["max_json_depth"] = self.upload_max_json_depth
         if up_updates:
-            object.__setattr__(self, "upload", self.upload.model_copy(update=up_updates))
+            object.__setattr__(
+                self, "upload", UploadConfig.model_validate(self.upload.model_dump() | up_updates)
+            )
 
         oidc_updates: dict[str, object] = {}
         if self.oidc_issuer_url is not None:
@@ -363,10 +384,9 @@ class Settings(BaseSettings):
         if self.session_cookie_secure is not None:
             oidc_updates["cookie_secure"] = self.session_cookie_secure
         if oidc_updates:
-            object.__setattr__(self, "oidc", self.oidc.model_copy(update=oidc_updates))
-
-        # Re-run nested SecurityConfig validation against merged values
-        SecurityConfig.model_validate(self.security.model_dump())
+            object.__setattr__(
+                self, "oidc", OIDCConfig.model_validate(self.oidc.model_dump() | oidc_updates)
+            )
 
         # Fail-closed rules
         loopback = is_loopback_host(self.security.host)

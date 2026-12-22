@@ -105,11 +105,13 @@ class LocalTransformersLLMProvider:
         target_device = next(model.parameters()).device
         encoded = {k: v.to(target_device) for k, v in encoded.items()}
 
+        pad_id = getattr(tokenizer, "pad_token_id", None)
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": max(1, int(max_tokens)),
             "do_sample": temperature > 0.0,
-            "pad_token_id": getattr(tokenizer, "pad_token_id", None)
-            or getattr(tokenizer, "eos_token_id", None),
+            "pad_token_id": pad_id
+            if pad_id is not None
+            else getattr(tokenizer, "eos_token_id", None),
         }
         if temperature > 0.0:
             gen_kwargs["temperature"] = temperature

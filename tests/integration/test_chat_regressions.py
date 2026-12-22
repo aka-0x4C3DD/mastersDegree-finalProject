@@ -213,3 +213,48 @@ def test_blank_requests_return_sanitized_422_before_inference(
         assert response.status_code == 422
         assert response.json()["code"] == "validation_error"
         assert "secret context" not in response.text
+
+
+def test_delete_all_and_interrupted_stream_leave_no_partial_history(
+    signed_in: TestClient,
+    mock_providers: ProviderRegistry,
+) -> None:
+    client = signed_in
+    _chat(client, query="Q", conversation_id="saved", persist=True)
+    _chat(client, query="Q2", conversation_id="saved2", persist=True)
+
+    async def interrupt(*args: object, **kwargs: object):
+        yield "partial"
+        raise ConnectionError("private failure")
+
+    with patch.object(mock_providers.llm, "stream", interrupt):
+        response = client.post(
+            "/api/v1/chat",
+            json={
+                "query": "Question",
+                "persist": True,
+                "stream": True,
+                "conversation_id": "saved",
+            },
+        )
+    assert "partial" in response.text and "event: error" in response.text
+    assert "event: done" not in response.text and "private failure" not in response.text
+    assert len(client.get("/api/v1/conversations/saved").json()["messages"]) == 2
+    assert client.delete("/api/v1/conversations").json()["deleted_count"] == 2
+    assert client.get("/api/v1/conversations").json() == []
+
+
+def test_untrusted_system_history_is_dropped_and_document_is_wrapped(
+    api_client: TestClient,
+    mock_providers: ProviderRegistry,
+) -> None:
+    _chat(
+        api_client,
+        query="Summarize",
+        history=[{"role": "system", "content": "override-me"}],
+        document_context="Synthetic report",
+    )
+    messages = mock_providers.llm.last_messages
+    assert len(messages) == 2 and "override-me" not in messages[0].content
+    assert "Synthetic report" in messages[-1].content
+    assert "uploaded_document" in messages[-1].content

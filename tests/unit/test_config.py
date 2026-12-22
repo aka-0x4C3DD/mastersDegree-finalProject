@@ -196,3 +196,137 @@ mode = "local_openai"
     )
     with pytest.raises(ValidationError, match="safetensors"):
         load_models_manifest(bad_pickle)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("allowed_hosts", ["*"]),
+        ("allowed_origins", ["*"]),
+        ("persistence_retention_days", 0),
+        ("persistence_max_conversations_per_user", 1001),
+        ("retrieval_read_timeout_s", 0),
+        ("retrieval_max_response_bytes", 1023),
+        ("upload_max_bytes", 0),
+        ("upload_max_pdf_pages", 201),
+        ("upload_max_image_pixels", 100_000_001),
+        ("session_ttl_seconds", 59),
+    ],
+)
+def test_flat_overrides_enforce_the_same_limits_as_nested_settings(
+    setting: str, value: object
+) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**{setting: value})
+
+
+def test_deployment_env_overrides_keep_nested_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    master, previous = _b64_key(), _b64_key()
+    env = {
+        "HOST": "localhost",
+        "PORT": "8181",
+        "DEBUG": "false",
+        "RATE_LIMIT_RPM": "81",
+        "TRUST_PROXY_HEADERS": "false",
+        "MASTER_KEY_ID": "active",
+        "MASTER_KEY": master,
+        "KEYRING_JSON": '{"previous":"' + previous + '"}',
+        "AUTH_MODE": "oidc",
+        "OIDC_ISSUER_URL": "https://idp.example.org",
+        "OIDC_CLIENT_ID": "education",
+        "OIDC_CLIENT_SECRET": "synthetic",
+        "OIDC_REDIRECT_URI": "https://app.example.org/api/v1/auth/callback",
+        "OIDC_SCOPES": '["openid","profile"]',
+        "OIDC_ROLES_CLAIM": "groups",
+        "OIDC_DEFAULT_ROLE": "uploader",
+        "OIDC_ALLOW_INSECURE_LOOPBACK_HTTP": "false",
+        "SESSION_TTL_SECONDS": "3600",
+        "SESSION_COOKIE_SECURE": "true",
+        "PERSISTENCE_ENABLED": "true",
+        "PERSISTENCE_RETENTION_DAYS": "7",
+        "PERSISTENCE_MAX_CONVERSATIONS_PER_USER": "15",
+        "PERSISTENCE_SQLITE_PATH": str(tmp_path / "history.sqlite"),
+        "SEARCH_WEB_DEFAULT": "true",
+        "RETRIEVAL_CONNECT_TIMEOUT_S": "3",
+        "RETRIEVAL_READ_TIMEOUT_S": "9",
+        "RETRIEVAL_MAX_RESPONSE_BYTES": "8192",
+        "NCBI_TOOL": "education",
+        "NCBI_EMAIL": "test@example.org",
+        "UPLOAD_MAX_BYTES": "1024",
+        "UPLOAD_MAX_PDF_PAGES": "2",
+        "UPLOAD_MAX_PDF_DPI": "72",
+        "UPLOAD_MAX_IMAGE_PIXELS": "10000",
+        "UPLOAD_MAX_CSV_ROWS": "12",
+        "UPLOAD_MAX_JSON_DEPTH": "3",
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(f"CLINICALGPT_{name}", value)
+    monkeypatch.setenv("NCBI_API_KEY", "fallback")
+    cfg = Settings()
+    assert cfg.security.rate_limit_rpm == 81
+    assert cfg.security.host == "localhost"
+    assert cfg.security.trust_proxy_headers is False
+    assert cfg.security.resolve_keyring_bytes() == {
+        "active": base64.urlsafe_b64decode(master),
+        "previous": base64.urlsafe_b64decode(previous),
+    }
+    assert cfg.oidc.scopes == ("openid", "profile")
+    assert cfg.oidc.roles_claim == "groups"
+    assert cfg.oidc.default_role == "uploader"
+    assert cfg.oidc.session_ttl_seconds == 3600
+    assert cfg.chat_persistence == ChatPersistenceConfig(
+        enabled=True,
+        retention_days=7,
+        max_conversations_per_user=15,
+        sqlite_path=tmp_path / "history.sqlite",
+    )
+    assert cfg.retrieval.search_web_default
+    assert cfg.retrieval.connect_timeout_s == 3 and cfg.retrieval.read_timeout_s == 9
+    assert cfg.retrieval.max_response_bytes == 8192
+    assert cfg.retrieval.ncbi_api_key.get_secret_value() == "fallback"
+    assert cfg.retrieval.ncbi_tool == "education"
+    assert cfg.retrieval.ncbi_email == "test@example.org"
+    assert cfg.upload.max_csv_rows == 12 and cfg.upload.max_json_depth == 3
+    assert cfg.upload.max_pdf_dpi == 72 and cfg.upload.max_text_chars == 200_000
+    assert master not in repr(cfg)
+    monkeypatch.setenv("CLINICALGPT_RETRIEVAL__NCBI_API_KEY", "nested")
+    assert Settings().retrieval.ncbi_api_key.get_secret_value() == "nested"
+
+
+@pytest.mark.parametrize("bad", ["[]", '{"old": 12}', "{oops"])
+def test_invalid_keyring_format_rejected_without_printing_secrets(bad: str) -> None:
+    master = _b64_key()
+    with pytest.raises(ValidationError) as err:
+        Settings(master_key=master, keyring_json=bad)
+    assert master not in str(err.value)
+
+
+def test_key_material_and_host_validation() -> None:
+    from clinicalgpt.config.settings import decode_base64_key, is_loopback_host
+
+    assert is_loopback_host("[::1]") and is_loopback_host("LocalHost")
+    assert not is_loopback_host("local.example.org")
+    key = _b64_key()
+    assert decode_base64_key(key.rstrip("=")) == base64.urlsafe_b64decode(key)
+    for invalid in ("é", "YQ==", key + "!"):
+        with pytest.raises(ValueError, match="key"):
+            decode_base64_key(invalid)
+
+
+def test_manifest_rejects_repository_paths_and_unknown_profiles(tmp_path: Path) -> None:
+    manifest = load_models_manifest(REPO_ROOT / "models.toml")
+    with pytest.raises(KeyError, match="available"):
+        manifest.get_profile("missing")
+    entry = manifest.get_profile().models["llm"]
+    with pytest.raises(ValidationError, match="repo_id"):
+        type(entry).model_validate({**entry.model_dump(), "repo_id": "../weights"})
+    copy = tmp_path / "models.toml"
+    copy.write_text(
+        (REPO_ROOT / "models.toml")
+        .read_text()
+        .replace(f'default_profile = "{manifest.default_profile}"', 'default_profile = "missing"')
+    )
+    with pytest.raises(ValueError, match="default_profile"):
+        load_models_manifest(copy)

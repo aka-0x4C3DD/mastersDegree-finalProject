@@ -85,3 +85,35 @@ async def test_chat_service_search_web_default_false_and_emergency_short_circuit
     assert emerg_resp.safety.is_emergency_red_flag is True
     assert emerg_resp.safety.emergency_guidance is not None
     assert emerg_resp.answer == emerg_resp.safety.emergency_guidance
+
+
+async def test_minimal_providers_handle_blank_ocr_and_blank_entities(
+    sample_png_bytes: bytes,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from clinicalgpt.providers.base import OCRPageResult
+
+    term_service = TermService(MockBioNERProvider())
+    assert await term_service.extract_entities("  ") == []
+    entity = MedicalEntity(text="Aspirin", label="Drug", start=0, end=7)
+    assert deduplicate_entities(
+        [
+            entity,
+            entity.model_copy(update={"score": 0.1}),
+            entity.model_copy(update={"text": "   "}),
+        ]
+    ) == [entity.model_copy(update={"label": "DRUG"})]
+    provider = MockDocumentOCRProvider()
+    provider.ocr_image = AsyncMock(
+        return_value=OCRPageResult(page_number=1, text="", ocr_used=True)
+    )
+    docs = DocumentService(upload_config=UploadConfig(), ocr_provider=provider)
+    page = await docs.process_upload(filename="blank.png", data=sample_png_bytes)
+    assert page.modality is None and page.chunks == [] and page.metadata.ocr_used
+    chat = ChatService(llm=MockLLMProvider())
+    reply = await chat.handle_chat(
+        ChatRequest(query="What is a study cohort?"),
+        principal=UserPrincipal(user_id="local", roles=frozenset({Role.READER})),
+    )
+    assert reply.medical_terms == []

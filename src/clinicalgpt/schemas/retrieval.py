@@ -5,7 +5,17 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
+
+
+def parse_source_url(raw: str | None) -> HttpUrl | None:
+    """Keep usable passages even when a provider or stored row has a broken link."""
+    if not raw:
+        return None
+    try:
+        return HttpUrl(raw)
+    except ValidationError:
+        return None
 
 
 class SourceType(StrEnum):

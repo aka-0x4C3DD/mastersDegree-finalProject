@@ -138,3 +138,93 @@ async def test_allows_valid_public_response_and_opens_circuit_breaker() -> None:
         with pytest.raises(EgressError, match="Circuit breaker"):
             await client.get_bytes("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
         assert calls == calls_before
+
+
+@pytest.mark.parametrize("url", ["https:///path", "https://example.org:invalid", "https://[bad"])
+def test_malformed_destination_uses_the_standard_egress_error(url: str) -> None:
+    with pytest.raises(EgressError):
+        validate_egress_url(url)
+
+
+def test_explicit_domain_suffix_requires_a_full_label() -> None:
+    hosts = ("", ".example.org")
+    for name in ["example.org", "api.example.org"]:
+        assert validate_egress_url(f"https://{name}", allowed_hosts=hosts) == (name, 443, "https")
+    with pytest.raises(EgressError, match="allowlist"):
+        validate_egress_url("https://otherexample.org", allowed_hosts=hosts)
+
+
+async def test_pinned_redirect_and_rate_limit_do_not_repeat_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    ip = "2606:4700:4700::1111"
+    address = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, 443, 0, 0))
+
+    def resolve(host: str, port: int, **kwargs: object) -> list:
+        assert (host, port) == ("www.ebi.ac.uk", 443)
+        return [address, address, (0, 0, 0, "", ())]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.url.host == ip
+        assert request.headers["Host"] == "www.ebi.ac.uk"
+        assert request.extensions["sni_hostname"] == "www.ebi.ac.uk"
+        assert request.headers["Accept"] == "application/json"
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"Location": "/result"})
+        return httpx.Response(200, headers={"Content-Length": "unknown"}, content=b"ok")
+
+    async with SafeEgressClient(transport=httpx.MockTransport(handler), per_host_rpm=2) as client:
+        result = await client.get_bytes(
+            "https://www.ebi.ac.uk/query",
+            params={"q": "test"},
+            headers={"Accept": "application/json"},
+            max_redirects=1,
+        )
+        assert result == b"ok"
+        assert seen[0].url.params["q"] == "test" and not seen[1].url.query
+        with pytest.raises(EgressError, match="Rate limit"):
+            await client.get_bytes("https://www.ebi.ac.uk/")
+        assert len(seen) == 2
+
+
+@pytest.mark.parametrize("ip", [None, "", "invalid-address"])
+async def test_dns_failure_never_contacts_the_provider(ip: str | None) -> None:
+    def resolver(host: str, port: int) -> list[str]:
+        if ip is None:
+            raise OSError("offline")
+        return [ip] if ip else []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        pytest.fail("no request should reach the provider")
+
+    async with SafeEgressClient(
+        transport=httpx.MockTransport(handler), resolver=resolver
+    ) as client:
+        with pytest.raises(EgressError, match=r"resolution|prohibited"):
+            await client.get_bytes("https://www.ebi.ac.uk/")
+
+
+async def test_missing_redirect_location_timeout_and_redirect_budget() -> None:
+    url = "https://www.ebi.ac.uk/"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/timeout":
+            raise httpx.ReadTimeout("sensitive")
+        return httpx.Response(302)
+
+    async with SafeEgressClient(
+        transport=httpx.MockTransport(handler), resolver=lambda h, p: ["93.184.216.34"]
+    ) as client:
+        with pytest.raises(EgressError, match="Location"):
+            await client.get_bytes(url, max_redirects=1)
+        with pytest.raises(EgressError, match="request failed") as caught:
+            await client.get_bytes(url + "timeout")
+        assert "sensitive" not in str(caught.value)
+        with pytest.raises(EgressError, match="redirect"):
+            await client.get_bytes(url, max_redirects=-1)

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import zipfile
 from collections.abc import Iterator
@@ -72,7 +73,7 @@ def sanitize_filename(filename: str) -> str:
 
 
 def _looks_like_text(data: bytes) -> bool:
-    if b"\x00" in data[:4096]:
+    if b"\x00" in data:
         return False
     try:
         data.decode("utf-8")
@@ -149,14 +150,17 @@ def validate_upload(
 
     safe_name = sanitize_filename(filename)
     ext = Path(safe_name).suffix.lower()
-    allowed_map = dict(_CORE_EXTENSIONS)
-    if allow_office:
-        allowed_map.update(_OFFICE_EXTENSIONS)
-
-    if ext not in allowed_map:
+    if ext in _OFFICE_EXTENSIONS:
+        if not allow_office:
+            raise UploadValidationError(
+                "Office document parsing requires optional extra: uv sync --extra office"
+            )
+        expected_mime = _OFFICE_EXTENSIONS[ext]
+    elif ext in _CORE_EXTENSIONS:
+        expected_mime = _CORE_EXTENSIONS[ext]
+    else:
         raise UploadValidationError(f"Unsupported file extension {ext!r}")
 
-    expected_mime = allowed_map[ext]
     if declared_content_type:
         declared = declared_content_type.split(";", 1)[0].strip().lower()
         compatible = {expected_mime, "application/octet-stream"}
@@ -189,10 +193,10 @@ def validate_upload(
             raise UploadValidationError("JSON upload is not valid UTF-8")
         try:
             parsed = json.loads(data.decode("utf-8"))
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise UploadValidationError("Uploaded JSON is malformed") from exc
         _check_json_depth(parsed, cfg.max_json_depth)
-    elif ext in _OFFICE_EXTENSIONS:
+    else:  # Only validated Office extensions remain.
         _validate_office_zip(data, ext, max_uncompressed_bytes=cfg.max_bytes * 10)
 
     return ValidatedUpload(
@@ -229,10 +233,9 @@ def write_private_temp_file(directory: Path, suffix: str, data: bytes) -> Path:
     fd, raw_path = tempfile.mkstemp(dir=directory, suffix=suffix)
     path = Path(raw_path)
     try:
-        # Owner-only file (CWE-732): tempfile.mkstemp creates 0o600; assert explicitly.
-        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-        os.chmod(path, 0o600)
         with os.fdopen(fd, "wb") as handle:
+            # The context owns the descriptor even when setting permissions fails.
+            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
             handle.write(data)
     except Exception:
         try:

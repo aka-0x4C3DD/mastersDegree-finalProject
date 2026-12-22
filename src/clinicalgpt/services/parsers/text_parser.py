@@ -21,7 +21,7 @@ class ParsedText:
 
 def parse_text_bytes(data: bytes, *, max_chars: int = 200_000) -> ParsedText:
     """Decode UTF-8 bytes strictly and enforce character cap without leaking raw errors."""
-    if b"\x00" in data[:4096]:
+    if b"\x00" in data:
         raise ParseError("Binary content is not valid plain text")
     try:
         decoded = data.decode("utf-8")

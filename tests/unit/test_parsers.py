@@ -43,3 +43,29 @@ def test_parse_json_bytes_enforces_depth_and_handles_invalid() -> None:
 
     with pytest.raises(ParseError, match="malformed"):
         parse_json_bytes(b"{not-json")
+
+
+def test_short_csv_budget_keeps_a_contiguous_preview_and_warns_once() -> None:
+    long_header = parse_csv_bytes(b"long_header\n1\n", max_chars=5)
+    assert long_header.truncated and long_header.text == "" and long_header.rows == [["1"]]
+    preview = parse_csv_bytes(b"name\noversized\n1\n2", max_chars=7)
+    assert preview.text == "name" and preview.truncated and len(preview.warnings) == 1
+    assert parse_csv_bytes(b"name\nab", max_chars=7).text == "name\nab"
+
+
+@pytest.mark.parametrize("data", [b"ab\x00", b"\xff", b"a" * 4096 + b"\x00", b"a" * 150000])
+def test_invalid_or_oversized_csv_field(data: bytes) -> None:
+    with pytest.raises(ParseError):
+        parse_csv_bytes(data)
+
+
+def test_json_preview_and_nested_list() -> None:
+    with pytest.raises(ParseError, match="UTF-8"):
+        parse_json_bytes(b"\xff")
+    parsed = parse_json_bytes(b'[[1,{"x":2}]]', max_chars=5)
+    assert parsed.data[0][1] == {"x": 2}
+    assert parsed.truncated and parsed.warnings and len(parsed.text) == 5
+
+
+def test_json_primitive_root() -> None:
+    assert parse_json_bytes(b"42").data == 42

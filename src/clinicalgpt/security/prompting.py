@@ -7,8 +7,25 @@ import re
 import secrets
 import unicodedata
 
-# Strip HTML comments that could smuggle instructions
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+def _strip_html_comments(text: str) -> str:
+    """Strip HTML comments in linear time without polynomial regex backtracking."""
+    if "<!--" not in text:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find("<!--", cursor)
+        if start == -1:
+            parts.append(text[cursor:])
+            break
+        end = text.find("-->", start + 4)
+        if end == -1:
+            parts.append(text[cursor:])
+            break
+        parts.append(text[cursor:start])
+        cursor = end + 3
+    return "".join(parts)
 
 
 def strip_invisible_unicode(text: str) -> str:
@@ -23,7 +40,7 @@ def strip_invisible_unicode(text: str) -> str:
             continue
         cleaned_chars.append(ch)
     cleaned = "".join(cleaned_chars)
-    return _HTML_COMMENT_RE.sub("", cleaned)
+    return _strip_html_comments(cleaned)
 
 
 def wrap_untrusted_context(

@@ -39,17 +39,19 @@ jobs:
           python-version-file: .python-version
 
       - name: Sync locked dependencies (dev)
+        id: sync
         run: uv sync --frozen --extra dev
 
       - name: Export frozen requirements & run pip-audit
         run: |
           uv export --frozen --no-dev --format requirements-txt --output-file /tmp/requirements-runtime.txt
           sed -i '/^-e /d' /tmp/requirements-runtime.txt
-          uv run pip-audit --strict --disable-pip --requirement /tmp/requirements-runtime.txt
+          uv run --no-sync pip-audit --strict --disable-pip --requirement /tmp/requirements-runtime.txt
           rm -f /tmp/requirements-runtime.txt
 
       - name: Run Bandit SAST
-        run: uv run bandit -r src -ll
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: uv run --no-sync bandit -r src -ll
 
   osv-scanner:
     name: OSV-Scanner (uv.lock)

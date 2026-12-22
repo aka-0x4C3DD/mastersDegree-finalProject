@@ -10,22 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import lancedb
-from pydantic import HttpUrl, TypeAdapter
 
-from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType, parse_source_url
 from clinicalgpt.services.retrieval.vector_store.base import VectorRecord
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
-_URL_ADAPTER = TypeAdapter(HttpUrl)
-
-
-def _safe_url(raw: str | None) -> HttpUrl | None:
-    if not raw:
-        return None
-    try:
-        return _URL_ADAPTER.validate_python(raw)
-    except Exception:
-        return None
 
 
 def _row_to_record(rec: VectorRecord) -> dict[str, Any]:
@@ -54,7 +43,7 @@ def _row_to_passage(row: dict[str, Any]) -> RetrievedPassage:
         title=str(row["title"]),
         content=str(row["content"]),
         source_type=SourceType(str(row["source_type"])),
-        url=_safe_url(str(row.get("url", "") or "")),
+        url=parse_source_url(str(row.get("url", "") or "")),
         pmid=raw_pmid if raw_pmid else None,
         doi=raw_doi if raw_doi else None,
         score=score,

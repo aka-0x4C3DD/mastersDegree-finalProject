@@ -8,9 +8,8 @@ import re
 from collections.abc import Sequence
 
 from defusedxml import ElementTree as DefusedET
-from pydantic import HttpUrl, TypeAdapter
 
-from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType, parse_source_url
 from clinicalgpt.security.egress import SafeEgressClient
 from clinicalgpt.security.logging import get_logger
 
@@ -18,18 +17,10 @@ logger = get_logger("retrieval.medlineplus")
 
 _SEARCH_URL = "https://wsearch.nlm.nih.gov/ws/query"
 _TAG_RE = re.compile(r"<[^>]+>")
-_URL_ADAPTER = TypeAdapter(HttpUrl)
 
 
 def _strip_inline_markup(raw: str) -> str:
     return " ".join(_TAG_RE.sub(" ", raw).split())
-
-
-def _safe_url(raw: str) -> HttpUrl | None:
-    try:
-        return _URL_ADAPTER.validate_python(raw)
-    except Exception:
-        return None
 
 
 class MedlinePlusConnector:
@@ -90,7 +81,7 @@ class MedlinePlusConnector:
                     title=title[:512],
                     content=summary[:20_000],
                     source_type=SourceType.MEDLINEPLUS,
-                    url=_safe_url(url_attr) if url_attr else None,
+                    url=parse_source_url(url_attr),
                 )
             )
         return passages

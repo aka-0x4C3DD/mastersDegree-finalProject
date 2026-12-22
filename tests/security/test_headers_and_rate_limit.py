@@ -52,3 +52,17 @@ def test_bounded_rate_limiter_enforces_limit_and_evicts() -> None:
     limiter.allow("c2", now=12.0)
     limiter.allow("c3", now=13.0)
     assert len(limiter._buckets) == 2
+
+
+def test_invalid_limits_and_window_reset() -> None:
+    import pytest
+
+    for name in ("max_requests", "max_clients", "window_seconds"):
+        with pytest.raises(ValueError, match=name):
+            BoundedRateLimiter(**{name: 0})
+    limiter = BoundedRateLimiter(max_requests=1, window_seconds=5)
+    assert limiter.allow("a", now=1) == (True, 0)
+    assert limiter.allow("a", now=5) == (False, 1)
+    assert limiter.allow("a", now=6) == (True, 0)
+    limiter.reset()
+    assert limiter.allow("a", now=6) == (True, 0)

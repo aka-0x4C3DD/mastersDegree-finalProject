@@ -208,3 +208,90 @@ def test_sqlite_store_rejects_symlink_and_enforces_session_expiry(tmp_path: Path
         sessions._conn.commit()
         assert sessions.get(rec.session_id) is None
         assert sessions.update_persistence_opt_in(rec.session_id, True) is False
+
+
+def test_invalid_record_formats_and_unavailable_key_are_rejected() -> None:
+    for blob in (b'{"v":2}', b"not json"):
+        with pytest.raises(KeyringError, match="Malformed"):
+            EncryptedEnvelope.from_blob(blob)
+    for keys in ({}, {"a": b"short"}):
+        with pytest.raises(KeyringError):
+            EnvelopeCipher(active_key_id="a", keyring=keys)
+    cipher = EnvelopeCipher(active_key_id="a", keyring={"a": os.urandom(32)})
+    for key_id, reason in [("b", "Unknown key_id"), ("a", "nonce length")]:
+        record = EncryptedEnvelope(key_id=key_id, nonce=b"", ciphertext=b"")
+        with pytest.raises(KeyringError, match=reason):
+            cipher.decrypt(record, user_id="alice", record_id="demo")
+
+
+@pytest.mark.parametrize("encrypted", [True, False])
+def test_session_stores_expiry_and_user_scoped_revocation(tmp_path: Path, encrypted: bool) -> None:
+    from contextlib import nullcontext
+
+    from clinicalgpt.security.stores import InMemorySessionStore
+
+    cipher = EnvelopeCipher(active_key_id="v1", keyring={"v1": os.urandom(32)})
+    with (
+        SQLiteEncryptedSessionStore(tmp_path / "sessions.db", cipher)
+        if encrypted
+        else nullcontext(InMemorySessionStore())
+    ) as store:
+
+        def create(user: str, ttl: int) -> str:
+            return store.create(
+                user_id=user, roles=frozenset({Role.READER}), ttl_seconds=ttl
+            ).session_id
+
+        expired = create("alice", 0)
+        assert not store.update_persistence_opt_in(expired, True)
+        assert store.get(expired) is None
+        create("bob", 0)
+        alice = create("alice", 300)
+        create("alice", 300)
+        bob = create("bob", 300)
+        assert store.update_persistence_opt_in(alice, True)
+        assert store.get(alice).persistence_opt_in
+        assert store.purge_expired() == 1
+        assert store.delete_all_for_user("alice") == 2
+        assert store.get(alice) is None and store.get(bob) is not None
+
+
+def test_ephemeral_store_never_retains_content() -> None:
+    store = EphemeralChatStore()
+    summary = store.save_conversation(
+        user_id="alice",
+        conversation_id="c",
+        title="case",
+        messages=[ChatMessage(role="user", content="synthetic")],
+    )
+    assert summary.message_count == 1 and summary.expires_at == summary.created_at
+    assert store.get_conversation("alice", "c") is None
+    assert not store.delete_conversation("alice", "c")
+    assert store.delete_all_for_user("alice") == store.purge_expired() == 0
+
+
+def test_user_scoped_key_rotation_on_platform_without_nofollow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keys = {"before": os.urandom(32), "after": os.urandom(32)}
+    db = tmp_path / "rotation.sqlite"
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    with SQLiteEncryptedChatStore(
+        db, EnvelopeCipher(active_key_id="before", keyring=keys)
+    ) as store:
+        for user in ("a", "b"):
+            store.save_conversation(
+                user_id=user,
+                conversation_id="shared",
+                title=user,
+                messages=[ChatMessage(role="user", content=user)],
+            )
+    with SQLiteEncryptedChatStore(db, EnvelopeCipher(active_key_id="after", keyring=keys)) as store:
+        assert store.rotate_keys(user_id="a") == 1
+        assert store.rotate_keys(user_id="a") == 0
+        assert store.rotate_keys() == 1
+    only_new = EnvelopeCipher(active_key_id="after", keyring={"after": keys["after"]})
+    with SQLiteEncryptedChatStore(db, only_new) as store:
+        for user in ("a", "b"):
+            assert store.get_conversation(user, "shared").messages[0].content == user

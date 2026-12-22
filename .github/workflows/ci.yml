@@ -38,23 +38,34 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Sync locked dependencies (dev)
-        run: uv sync --frozen --extra dev
+      - name: Sync locked dependencies (development and browser tests)
+        run: uv sync --frozen --extra dev --extra browser
 
       - name: Check formatting (ruff format)
-        run: uv run ruff format --check src tests scripts/verify-vendor.py
+        run: uv run --no-sync ruff format --check src tests scripts
 
       - name: Lint (ruff check)
-        run: uv run ruff check src tests scripts/verify-vendor.py
+        run: uv run --no-sync ruff check src tests scripts
 
       - name: Type check (mypy)
-        run: uv run mypy src
+        run: uv run --no-sync mypy src
 
-      - name: Run unit & security tests with coverage
-        run: uv run pytest -m "not live" --cov
+      - name: Validate the example environment without contacting model servers
+        run: uv run --no-sync --env-file .env.example clinicalgpt doctor --no-check-endpoints
+
+      - name: Run offline tests and require full Python application coverage
+        run: >-
+          uv run --no-sync pytest -m "not live"
+          --cov=clinicalgpt --cov-branch --cov-report=term-missing
+          --cov-fail-under=100
 
       - name: Verify self-hosted vendor integrity
-        run: uv run python scripts/verify-vendor.py
+        run: uv run --no-sync python scripts/verify-vendor.py
 
       - name: Run offline SSOT & CI hygiene parity check
         run: bash scripts/check-upstream-drift.sh --offline
+
+      - name: Exercise the UI and API in Chromium with synthetic data
+        run: |
+          uv run --no-sync playwright install --with-deps --only-shell chromium
+          uv run --no-sync python scripts/check-browser.py

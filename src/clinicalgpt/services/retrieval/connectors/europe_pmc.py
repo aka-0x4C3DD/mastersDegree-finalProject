@@ -7,24 +7,15 @@ import json
 import re
 from collections.abc import Sequence
 
-from pydantic import HttpUrl, TypeAdapter
-
-from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType, parse_source_url
 from clinicalgpt.security.egress import SafeEgressClient
 from clinicalgpt.security.logging import get_logger
+from clinicalgpt.services.retrieval.connectors.base import result_list
 
 logger = get_logger("retrieval.europe_pmc")
 
 _SEARCH_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 _PMID_RE = re.compile(r"^\d{1,12}$")
-_URL_ADAPTER = TypeAdapter(HttpUrl)
-
-
-def _safe_url(raw: str) -> HttpUrl | None:
-    try:
-        return _URL_ADAPTER.validate_python(raw)
-    except Exception:
-        return None
 
 
 class EuropePMCConnector:
@@ -60,7 +51,7 @@ class EuropePMCConnector:
             logger.warning("europe_pmc_invalid_json", extra={"provider": "europe_pmc"})
             return []
 
-        items = payload.get("resultList", {}).get("result", [])
+        items = result_list(payload, "resultList", "result")
         passages: list[RetrievedPassage] = []
         for item in items:
             if not isinstance(item, dict):
@@ -81,7 +72,7 @@ class EuropePMCConnector:
 
             year: int | None = None
             raw_year = str(item.get("pubYear") or "").strip()
-            if raw_year.isdigit():
+            if len(raw_year) == 4 and raw_year.isdecimal():
                 parsed_year = int(raw_year)
                 if 1800 <= parsed_year <= 2100:
                     year = parsed_year
@@ -99,7 +90,7 @@ class EuropePMCConnector:
                     title=(title or passage_id)[:512],
                     content=abstract[:20_000],
                     source_type=SourceType.EUROPE_PMC,
-                    url=_safe_url(url_str),
+                    url=parse_source_url(url_str),
                     pmid=pmid,
                     doi=doi,
                     published_year=year,

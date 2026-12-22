@@ -79,8 +79,12 @@ async def retry_async[T](
     operation_name: str = "provider_call",
 ) -> T:
     """Execute async operation with bounded exponential backoff + jitter on transient errors."""
-    last_exc: BaseException | None = None
-    for attempt in range(1, max_attempts + 1):
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    last_exc: Exception
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             return await operation()
         except openai.APIStatusError as exc:
@@ -111,9 +115,6 @@ async def retry_async[T](
             },
         )
         await asyncio.sleep(delay)
-    if last_exc is not None:
-        raise last_exc
-    raise RuntimeError(f"{operation_name} failed without raising an exception")
 
 
 @dataclass

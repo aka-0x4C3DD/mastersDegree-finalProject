@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 REQUIRED_KEYS = {"package", "version", "license", "source_url", "path", "sha384"}
@@ -19,18 +20,80 @@ MANIFEST_PATH = VENDOR_ROOT / "vendor-manifest.json"
 LEGACY_STATIC_ROOT = REPO_ROOT / "server" / "static"
 
 EXTERNAL_URL_RE = re.compile(r"(?:https?://|(?:src|href)\s*=\s*['\"]//|url\(\s*['\"]?//)", re.I)
-SCRIPT_TAG_RE = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.I | re.S)
-STYLE_TAG_RE = re.compile(r"<style\b[^>]*>", re.I)
-INLINE_STYLE_ATTR_RE = re.compile(r"\sstyle\s*=", re.I)
-INLINE_EVENT_ATTR_RE = re.compile(r"\son[a-z]+\s*=", re.I)
 SET_STYLE_ATTR_RE = re.compile(r"setAttribute\(\s*['\"]style['\"]", re.I)
 STORAGE_REF_RE = re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b", re.I)
 DANGEROUS_SINK_RE = re.compile(
     r"\beval\s*\(|\bnew\s+Function\s*\(|\b(?:outerHTML|insertAdjacentHTML|document\.write)\b"
 )
-SRC_ATTR_RE = re.compile(r"\bsrc\s*=\s*['\"]([^'\"]+)['\"]", re.I)
-ASSET_ATTR_RE = re.compile(r"\b(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.I)
 FA_WEBFONT_REF_RE = re.compile(r"url\(\.\./webfonts/([^)?#]+)")
+
+
+class _StaticHTMLInspector(HTMLParser):
+    """HTML5-aware static inspector for CSP, inline script/style, and asset invariants."""
+
+    def __init__(self, rel: Path, errors: list[str]) -> None:
+        super().__init__(convert_charrefs=True)
+        self._rel = rel
+        self._errors = errors
+        self._in_script = False
+        self._script_chunks: list[str] = []
+        self.asset_refs: list[str] = []
+
+    def _inspect_tag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+        *,
+        self_closing: bool,
+    ) -> None:
+        tag_lower = tag.lower()
+        if tag_lower == "style":
+            self._errors.append(f"Inline <style> tag found in {self._rel}")
+
+        src_value: str | None = None
+        for attr_name, attr_val in attrs:
+            name_lower = attr_name.lower()
+            if name_lower == "style":
+                self._errors.append(f"Inline style= attribute found in {self._rel}")
+            if name_lower.startswith("on"):
+                self._errors.append(f"Inline on*= event handler attribute found in {self._rel}")
+            if name_lower in ("src", "href") and attr_val:
+                self.asset_refs.append(attr_val)
+            if name_lower == "src" and src_value is None:
+                src_value = attr_val
+
+        if tag_lower == "script":
+            if not src_value or not src_value.strip():
+                self._errors.append(f"Inline <script> tag without src= found in {self._rel}")
+            elif src_value.strip().startswith(("http:", "https:", "//")):
+                self._errors.append(
+                    f"External <script src> found in {self._rel}: {src_value.strip()}"
+                )
+            if not self_closing:
+                self._in_script = True
+                self._script_chunks = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._inspect_tag(tag, attrs, self_closing=False)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._inspect_tag(tag, attrs, self_closing=True)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self._script_chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_script:
+            if "".join(self._script_chunks).strip():
+                self._errors.append(f"Non-empty inline <script> body found in {self._rel}")
+            self._in_script = False
+            self._script_chunks = []
+
+    def finalize(self) -> None:
+        self.close()
+        if self._in_script:
+            self._errors.append(f"Unclosed <script> tag found in {self._rel}")
 
 
 def compute_sha384(path: Path) -> str:
@@ -150,24 +213,11 @@ def verify_app_sources(errors: list[str]) -> None:
             )
 
         if path.suffix == ".html":
-            if STYLE_TAG_RE.search(text):
-                errors.append(f"Inline <style> tag found in {rel}")
-            if INLINE_STYLE_ATTR_RE.search(text):
-                errors.append(f"Inline style= attribute found in {rel}")
-            if INLINE_EVENT_ATTR_RE.search(text):
-                errors.append(f"Inline on*= event handler attribute found in {rel}")
+            inspector = _StaticHTMLInspector(rel, errors)
+            inspector.feed(text)
+            inspector.finalize()
 
-            for match in SCRIPT_TAG_RE.finditer(text):
-                attrs, body = match.group(1), match.group(2)
-                src_match = SRC_ATTR_RE.search(attrs)
-                if not src_match:
-                    errors.append(f"Inline <script> tag without src= found in {rel}")
-                elif src_match.group(1).startswith(("http:", "https:", "//")):
-                    errors.append(f"External <script src> found in {rel}: {src_match.group(1)}")
-                if body.strip():
-                    errors.append(f"Non-empty inline <script> body found in {rel}")
-
-            for asset_ref in ASSET_ATTR_RE.findall(text):
+            for asset_ref in inspector.asset_refs:
                 if asset_ref.startswith(("vendor/", "css/", "js/")):
                     errors.append(
                         f"Unprefixed relative asset path in {rel} (use /static/): {asset_ref}"

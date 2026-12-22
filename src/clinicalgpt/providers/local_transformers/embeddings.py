@@ -34,7 +34,7 @@ class LocalEmbeddingProvider:
             validate_model_entry(article_entry) if article_entry is not None else self._query_entry
         )
         self._hf_token = hf_token
-        self._loaded: dict[str, tuple[Any, Any]] = {}
+        self._loaded: dict[tuple[str, str], tuple[Any, Any]] = {}
         self._device_info = detect_device()
 
     @property
@@ -43,7 +43,8 @@ class LocalEmbeddingProvider:
 
     def _ensure_entry_loaded(self, entry: ModelEntry) -> tuple[Any, Any]:
         require_local_torch()
-        cached = self._loaded.get(entry.repo_id)
+        key = (entry.repo_id, entry.revision)
+        cached = self._loaded.get(key)
         if cached is not None:
             return cached
 
@@ -77,7 +78,7 @@ class LocalEmbeddingProvider:
         if self._device_info.device != "cpu":
             model = model.to(self._device_info.device)
         model.eval()
-        self._loaded[entry.repo_id] = (tokenizer, model)
+        self._loaded[key] = (tokenizer, model)
         return tokenizer, model
 
     def _embed_sync(self, texts: list[str], *, is_query: bool) -> list[list[float]]:

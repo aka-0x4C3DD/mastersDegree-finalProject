@@ -65,6 +65,9 @@ dev = [
     "pip-audit>=2.8",
     "types-defusedxml>=0.7",
 ]
+browser = [
+    "playwright>=1.66.1",
+]
 
 [project.scripts]
 clinicalgpt = "clinicalgpt.cli:app"
@@ -116,7 +119,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers -m 'not live'"
 markers = [
     "live: opt-in live network/model smoke tests (excluded by default)",
 ]

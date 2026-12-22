@@ -22,3 +22,10 @@ class KnowledgeConnector(Protocol):
         *,
         max_results: int = 5,
     ) -> list[RetrievedPassage]: ...
+
+
+def result_list(payload: object, group: str, field: str) -> list[object]:
+    """Tolerate null or missing groups without treating a string as a list of IDs."""
+    container = payload.get(group) if isinstance(payload, dict) else None
+    items = container.get(field) if isinstance(container, dict) else None
+    return items if isinstance(items, list) else []

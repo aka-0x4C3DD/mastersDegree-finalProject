@@ -96,7 +96,11 @@ def validate_egress_url(
     if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
         raise EgressError("Invalid outbound URL")
 
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise EgressError("Invalid outbound URL") from exc
     scheme = parts.scheme.lower()
     if parts.username is not None or parts.password is not None:
         raise EgressError("Outbound URLs with embedded userinfo are prohibited")
@@ -111,14 +115,13 @@ def validate_egress_url(
         and scheme == "http"
         and hostname_lower in {"127.0.0.1", "localhost", "::1"}
     ):
-        port = parts.port or 80
-        return hostname_lower, port, scheme
+        return hostname_lower, port or 80, scheme
 
     if scheme != "https":
         raise EgressError(f"Only https:// egress is permitted, got scheme {scheme!r}")
 
-    if parts.port not in (None, 443):
-        raise EgressError(f"Only TCP port 443 is permitted for egress, got {parts.port!r}")
+    if port not in (None, 443):
+        raise EgressError(f"Only TCP port 443 is permitted for egress, got {port!r}")
 
     if _is_ip_literal(hostname_lower):
         raise EgressError("Direct IP-literal egress URLs are prohibited")
@@ -171,7 +174,7 @@ class SafeEgressClient:
         self._user_agent = user_agent
         self._resolver = resolver or _default_resolver
         self._allow_insecure_loopback_http = allow_insecure_loopback_http
-        self._pin_resolved_ip = pin_resolved_ip and (transport is None)
+        self._pin_resolved_ip = pin_resolved_ip
         self._rate_limiter = BoundedRateLimiter(max_requests=per_host_rpm, window_seconds=60.0)
         self._cb_failures = circuit_breaker_failures
         self._cb_cooldown_s = circuit_breaker_cooldown_s

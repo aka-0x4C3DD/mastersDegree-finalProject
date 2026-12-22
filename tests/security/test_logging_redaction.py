@@ -56,3 +56,46 @@ def test_structured_json_logger_redacts_secrets_and_phi() -> None:
         assert leaked not in rendered
 
     set_request_id(None)
+
+
+def test_redacts_structured_arguments_and_exception_details() -> None:
+    from clinicalgpt.security.logging import get_logger
+
+    logger = get_logger("clinicalgpt.synthetic")
+    assert logger.name == "clinicalgpt.synthetic"
+    secret = "person@example.org"
+    for msg, args in [
+        ("contact %s %s", (secret, 42)),
+        ("contact %(addr)s %(n)s", ({"addr": secret, "n": 12},)),
+        ({"contact": secret}, ()),
+    ]:
+        record = logging.LogRecord(
+            logger.name,
+            logging.ERROR,
+            "test.py",
+            1,
+            msg,
+            args,
+            (ValueError, ValueError(secret), None),
+        )
+        record.event = [secret]
+        assert PHIRedactionFilter().filter(record)
+        rendered = RedactingJsonFormatter().format(record)
+        assert secret not in rendered
+        assert json.loads(rendered)["error_type"] == "ValueError"
+
+
+def test_custom_log_record_mapping_is_redacted() -> None:
+    from collections import UserDict
+
+    record = logging.LogRecord(
+        "test",
+        logging.INFO,
+        "test.py",
+        1,
+        "%(contact)s",
+        (UserDict({"contact": "person@example.org"}),),
+        None,
+    )
+    assert PHIRedactionFilter().filter(record)
+    assert "person@example.org" not in RedactingJsonFormatter().format(record)

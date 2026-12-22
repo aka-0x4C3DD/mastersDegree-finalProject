@@ -4,9 +4,17 @@
 from __future__ import annotations
 
 import io
+import os
 import stat
+import sys
+import zipfile
+from importlib.machinery import ModuleSpec
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from clinicalgpt.config.settings import UploadConfig
@@ -100,3 +108,149 @@ def test_rejects_mismatched_content_type_and_corrupt_image() -> None:
 def test_sanitize_filename_strips_traversal() -> None:
     assert sanitize_filename("../../../etc/passwd") == "passwd"
     assert sanitize_filename("...") == "upload"
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("notes.txt", b"\x00"),
+        ("notes.txt", b"a" * 5000 + b"\x00"),
+        ("table.csv", b"\xff"),
+        ("value.json", b"\xff"),
+        ("value.json", b'{"a":'),
+        ("nested.json", b"[" * 3000 + b"0" + b"]" * 3000),
+        ("oversized.json", b"9" * 5000),
+        ("report.tif", b"II*\x00"),
+        ("report.tiff", b"MM\x00*"),
+    ],
+)
+def test_unsupported_uploads_return_a_client_error(
+    api_client: TestClient, name: str, data: bytes
+) -> None:
+    response = api_client.post(
+        "/api/v1/documents", files={"file": (name, data, "application/octet-stream")}
+    )
+    assert response.status_code == 400
+
+
+def test_jpeg_alias_depth_boundary_and_corrupt_dimensions(monkeypatch: pytest.MonkeyPatch) -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (24, 30)).save(buf, format="JPEG")
+    assert validate_upload(
+        "note.JPEG", buf.getvalue(), declared_content_type="image/jpg"
+    ).image_dimensions == (24, 30)
+    assert validate_upload("array.json", b"[1,2]", config=UploadConfig(max_json_depth=1))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 10)
+    with pytest.raises(UploadValidationError, match="decompression bomb"):
+        validate_upload("note.jpg", buf.getvalue())
+    with patch.object(Image, "open") as opened:
+        opened.return_value.__enter__.return_value.size = (0, 12)
+        with pytest.raises(UploadValidationError, match="dimensions"):
+            validate_upload("note.jpg", buf.getvalue())
+
+
+def _office_zip(member: str, content: bytes = b"<doc />") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(member, content)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("extension", "member"),
+    [
+        ("docx", "word/document.xml"),
+        ("xlsx", "xl/workbook.xml"),
+        ("pptx", "ppt/presentation.xml"),
+    ],
+)
+async def test_office_preflight_and_private_conversion(
+    extension: str, member: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from clinicalgpt.providers.mocks import MockDocumentOCRProvider
+    from clinicalgpt.services.document_service import DocumentService
+
+    service = DocumentService(upload_config=UploadConfig(), ocr_provider=MockDocumentOCRProvider())
+    data = _office_zip(member)
+    name = f"notes.{extension}"
+    monkeypatch.setitem(sys.modules, "docling", None)
+    with pytest.raises(UploadValidationError, match="office"):
+        await service.process_upload(filename=name, data=data)
+    converter = Mock()
+    paths = []
+
+    def convert(filename: str) -> Mock:
+        file = Path(filename)
+        paths.append(file)
+        assert file.suffix == f".{extension}" and file.read_bytes() == data
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
+        result = Mock()
+        result.document.export_to_markdown.return_value = "Study results"
+        return result
+
+    converter.return_value.convert.side_effect = convert
+    monkeypatch.setitem(
+        sys.modules, "docling", SimpleNamespace(__spec__=ModuleSpec("docling", None))
+    )
+    monkeypatch.setitem(
+        sys.modules, "docling.document_converter", SimpleNamespace(DocumentConverter=converter)
+    )
+    document = await service.process_upload(filename=name, data=data)
+    assert document.extracted_text == "Study results" and document.chunks
+    assert not paths[0].parent.exists()
+
+
+def test_office_archive_rejects_wrong_container_and_enforces_decompressed_cap() -> None:
+    for payload, reason in [
+        (b"wrong", "magic bytes"),
+        (b"PK\x03\x04broken", "Corrupted"),
+        (_office_zip("xl/workbook.xml"), "structure"),
+        (_office_zip("word/document.xml", b"x" * 11000), "uncompressed"),
+    ]:
+        with pytest.raises(UploadValidationError, match=reason):
+            validate_upload(
+                "notes.docx", payload, config=UploadConfig(max_bytes=1024), allow_office=True
+            )
+
+
+@pytest.mark.parametrize("unlink_fails", [True, False])
+def test_write_failure_closes_file_and_preserves_original_error(
+    tmp_path: Path,
+    unlink_fails: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    descriptors = []
+    original_fdopen = os.fdopen
+
+    def capture(fd: int, mode: str):
+        descriptors.append(fd)
+        return original_fdopen(fd, mode)
+
+    with (
+        patch("os.fdopen", side_effect=capture),
+        patch("os.chmod", side_effect=PermissionError("permission denied")),
+        patch.object(Path, "unlink", side_effect=OSError("busy"))
+        if unlink_fails
+        else nullcontext(),
+        patch("clinicalgpt.security.uploads.logger.error") as log,
+        pytest.raises(PermissionError, match="permission denied"),
+    ):
+        write_private_temp_file(tmp_path, ".txt", b"synthetic")
+    assert log.called == unlink_fails
+    assert bool(list(tmp_path.iterdir())) == unlink_fails
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
+
+
+def test_cleanup_failure_is_logged_without_path(tmp_path: Path) -> None:
+    with (
+        patch("tempfile.mkdtemp", return_value=str(tmp_path)),
+        patch("shutil.rmtree", side_effect=OSError("busy")),
+        patch("clinicalgpt.security.uploads.logger.error") as log,
+        private_temp_dir(),
+    ):
+        pass
+    log.assert_called_once_with("temp_dir_cleanup_failed", extra={"error_type": "OSError"})

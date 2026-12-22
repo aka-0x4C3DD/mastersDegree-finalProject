@@ -7,37 +7,31 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import Protocol
 
 from defusedxml import ElementTree as DefusedET
-from pydantic import HttpUrl, TypeAdapter
 
-from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType, parse_source_url
 from clinicalgpt.security.egress import SafeEgressClient
 from clinicalgpt.security.logging import get_logger
+from clinicalgpt.services.retrieval.connectors.base import result_list
 
 logger = get_logger("retrieval.pubmed")
 
 _ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 _EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 _PMID_RE = re.compile(r"^\d{1,12}$")
-_URL_ADAPTER = TypeAdapter(HttpUrl)
 
 
-def _safe_url(raw: str) -> HttpUrl | None:
-    try:
-        return _URL_ADAPTER.validate_python(raw)
-    except Exception:
-        return None
+class _TextElement(Protocol):
+    def itertext(self) -> Iterable[str]: ...
 
 
-def _collapse_text(elem: object | None) -> str:
+def _collapse_text(elem: _TextElement | None) -> str:
     if elem is None:
         return ""
-    itertext = getattr(elem, "itertext", None)
-    if not callable(itertext):
-        return ""
-    return " ".join("".join(itertext()).split())
+    return " ".join("".join(elem.itertext()).split())
 
 
 class PubMedConnector:
@@ -108,7 +102,7 @@ class PubMedConnector:
             logger.warning("pubmed_esearch_invalid_json", extra={"provider": "pubmed"})
             return []
 
-        raw_ids = payload.get("esearchresult", {}).get("idlist", [])
+        raw_ids = result_list(payload, "esearchresult", "idlist")
         pmids = [str(pid) for pid in raw_ids if _PMID_RE.fullmatch(str(pid))]
         if not pmids:
             return []
@@ -158,7 +152,7 @@ class PubMedConnector:
 
             year: int | None = None
             year_text = _collapse_text(article.find(".//JournalIssue/PubDate/Year"))
-            if year_text.isdigit():
+            if len(year_text) == 4 and year_text.isdecimal():
                 parsed_year = int(year_text)
                 if 1800 <= parsed_year <= 2100:
                     year = parsed_year
@@ -169,7 +163,7 @@ class PubMedConnector:
                     title=title[:512],
                     content=abstract[:20_000],
                     source_type=SourceType.PUBMED,
-                    url=_safe_url(f"https://pubmed.ncbi.nlm.nih.gov/{pmid_text}/"),
+                    url=parse_source_url(f"https://pubmed.ncbi.nlm.nih.gov/{pmid_text}/"),
                     pmid=pmid_text,
                     doi=doi,
                     published_year=year,
