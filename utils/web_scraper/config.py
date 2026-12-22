@@ -4,6 +4,8 @@ Configuration module for web scraper - handles domain validation and config load
 import os
 import logging
 import configparser
+from urllib.parse import urlsplit
+
 import validators
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ def load_trusted_domains_from_config():
     logger.warning("Using minimal fallback list of trusted domains")
     return [
         'https://www.nih.gov',
+        'https://pubmed.ncbi.nlm.nih.gov',
         'https://www.cdc.gov',
         'https://www.mayoclinic.org',
         'https://www.webmd.com',
@@ -47,16 +50,24 @@ def load_trusted_domains_from_config():
 # Load trusted domains
 TRUSTED_DOMAINS = load_trusted_domains_from_config()
 
+_TRUSTED_HOSTS = {urlsplit(domain).hostname for domain in TRUSTED_DOMAINS}
+
+
 def is_trusted_domain(url):
-    """Check if a URL belongs to a trusted medical domain"""
-    if not url or not validators.url(url):
+    """Accept only HTTPS links to an exact configured host on the standard port."""
+    if not isinstance(url, str) or not validators.url(url):
         return False
-    
-    # Convert URL to string if it's not already
-    url_str = str(url)
-    
-    # Check if any trusted domain is in the URL
-    return any(trusted_domain in url_str for trusted_domain in TRUSTED_DOMAINS)
+    try:
+        parsed = urlsplit(url)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname in _TRUSTED_HOSTS
+            and parsed.username is None
+            and parsed.port in (None, 443)
+        )
+    except ValueError:
+        return False
+
 
 def get_search_settings():
     """Get search settings from config"""

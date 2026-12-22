@@ -7,18 +7,23 @@ import random
 import requests
 from bs4 import BeautifulSoup
 
+from .config import get_search_settings, is_trusted_domain
 from .utils import get_common_headers, clean_text
 
 logger = logging.getLogger(__name__)
 
 def get_detailed_content(url, max_length=1000):
     """Visit a specific page and extract more detailed content"""
+    if not is_trusted_domain(url):
+        return None
     try:
         # Add a small delay to avoid overloading servers
         time.sleep(random.uniform(0.1, 0.5))
         
         headers = get_common_headers()
-        response = requests.get(url, headers=headers, timeout=8)
+        response = requests.get(
+            url, headers=headers, timeout=get_search_settings()['timeout_seconds'], allow_redirects=False
+        )
         
         if response.status_code == 200:
             soup = BeautifulSoup(response.text, 'html.parser')
@@ -55,12 +60,14 @@ def get_detailed_content(url, max_length=1000):
             return content
     
     except Exception as e:
-        logger.error(f"Error getting detailed content from {url}: {str(e)}")
+        logger.error("Detailed content unavailable (%s)", type(e).__name__)
     
     return None
 
 def get_pubmed_abstract(article_id):
     """Fetch the abstract for a PubMed article"""
+    if not str(article_id).isdigit():
+        return None
     try:
         url = f"https://pubmed.ncbi.nlm.nih.gov/{article_id}/"
         headers = get_common_headers()
@@ -68,7 +75,9 @@ def get_pubmed_abstract(article_id):
         # Add a small delay to avoid overloading PubMed servers
         time.sleep(random.uniform(0.2, 0.7))
         
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(
+            url, headers=headers, timeout=get_search_settings()['timeout_seconds'], allow_redirects=False
+        )
         if response.status_code == 200:
             soup = BeautifulSoup(response.text, 'html.parser')
             

@@ -45,18 +45,13 @@ class InferenceEngine:
                         num_return_sequences=1
                     )
             
-            logger.debug("Decoding generated response...")
-            # Decode the generated response
-            generated_text = self.tokenizer.decode(output[0], skip_special_tokens=True)
-            
-            # Extract just the response part (after "Assistant:")
-            response_text = generated_text.split("Assistant:", 1)[-1].strip()
-            logger.info(f"Generated response: {response_text[:50]}...")
-            
+            # Causal generation returns the original token IDs followed by the answer.
+            continuation = output[0][inputs["input_ids"].shape[1]:]
+            response_text = self.tokenizer.decode(continuation, skip_special_tokens=True).strip()
+            logger.info("Response generated")
             return response_text
-            
         except Exception as e:
-            logger.error(f"Error generating response: {str(e)}")
+            logger.error("Response generation failed (%s)", type(e).__name__)
             raise
             
     def _pipeline_generate(self, input_ids, pipeline_stages):
@@ -101,7 +96,7 @@ class InferenceEngine:
             return current_ids
             
         except Exception as e:
-            logger.error(f"Pipeline generation failed: {str(e)}")
+            logger.error("Pipeline generation failed (%s)", type(e).__name__)
             # Fall back to standard generation on the main device
             logger.warning("Falling back to standard generation")
             self.model.to(self.main_device)

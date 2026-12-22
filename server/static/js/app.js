@@ -424,6 +424,10 @@ function formatAIResponse(data) {
     // Add the markdown-rendered response
     html += `<div class="markdown-content">${responseHtml}</div>`;
     
+    if (data.search_skipped) {
+        html += '<p class="text-muted">Web search was skipped. This answer uses the local model only.</p>';
+    }
+
     // Add web search results if available
     if (data.web_results && data.web_results.length > 0) {
         html += '<div class="web-results">';
@@ -431,8 +435,13 @@ function formatAIResponse(data) {
         html += '<ul>';
         
         data.web_results.forEach(result => {
-            const title = result.title || 'Medical Source';
-            html += `<li><a href="${result.source}" target="_blank" rel="noopener noreferrer">${title}</a></li>`;
+            const link = document.createElement('a');
+            link.href = result.source;
+            if (link.protocol !== 'https:') return;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = result.title || 'Medical Source';
+            html += '<li>' + link.outerHTML + '</li>';
         });
         
         html += '</ul></div>';

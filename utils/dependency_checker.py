@@ -56,19 +56,6 @@ DEPENDENCIES = [
         "import_name": "validators",
         "install_cmd": "pip install validators>=0.20.0",
         "desc": "URL validation for web scraping"
-    },
-    {
-        "name": "Spacy",
-        "import_name": "spacy",
-        "install_cmd": "pip install spacy>=3.5.0",
-        "desc": "NLP for medical term detection"
-    },
-    {
-        "name": "ScispaCy",
-        "import_name": "scispacy",
-        "install_cmd": "pip install scispacy>=0.5.0",
-        "desc": "Medical NLP extension",
-        "additional_note": "May also need to run: python -m spacy download en_core_sci_sm"
     }
 ]
 
@@ -79,7 +66,7 @@ def check_dependencies():
     
     for dep in DEPENDENCIES:
         try:
-            module = importlib.import_module(dep["import_name"])
+            importlib.import_module(dep["import_name"])
             installed.append(dep["name"])
         except ImportError:
             missing.append(dep)
