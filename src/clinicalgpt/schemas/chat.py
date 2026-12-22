@@ -72,6 +72,7 @@ class ChatResponse(BaseModel):
     safety: SafetyBanner
     persisted: bool = False
     search_keywords: list[str] = Field(default_factory=list)
+    capability_warnings: list[str] = Field(default_factory=list)
     latency_ms: int = Field(default=0, ge=0)
 
 

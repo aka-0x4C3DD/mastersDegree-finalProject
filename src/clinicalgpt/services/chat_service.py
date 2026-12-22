@@ -10,9 +10,10 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 
 from clinicalgpt.config.settings import ChatPersistenceConfig
-from clinicalgpt.providers.base import LLMProvider
+from clinicalgpt.providers.base import LLMProvider, ProviderNotReadyError
 from clinicalgpt.schemas.auth import UserPrincipal
 from clinicalgpt.schemas.chat import ChatMessage, ChatRequest, ChatResponse, Citation, StreamEvent
+from clinicalgpt.schemas.medical_terms import MedicalEntity
 from clinicalgpt.schemas.retrieval import RetrievalQuery, RetrievedPassage
 from clinicalgpt.security.clinical_safety import build_safety_banner, verify_cited_ids
 from clinicalgpt.security.logging import get_logger
@@ -220,6 +221,17 @@ class ChatService:
         passages = await self._retrieval.retrieve(RetrievalQuery(keywords=keywords, max_results=5))
         return keywords, passages
 
+    async def _extract_optional_terms(self, query: str) -> tuple[list[MedicalEntity], list[str]]:
+        if self._terms is None:
+            return [], []
+        try:
+            return await self._terms.extract_entities(query), []
+        except ProviderNotReadyError:
+            logger.info("optional_bioner_unavailable")
+            return [], [
+                "Medical term extraction unavailable (optional [local-torch] extra not installed)."
+            ]
+
     async def handle_chat(
         self,
         req: ChatRequest,
@@ -264,9 +276,7 @@ class ChatService:
         verified_ids, unverified_ids = verify_cited_ids(answer, allowed_ids)
         citations = _passages_to_citations(passages, verified_ids)
 
-        medical_terms = (
-            await self._terms.extract_entities(req.query) if self._terms is not None else []
-        )
+        medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
         persisted = self._persist_turn(principal, req, conversation_id, answer)
 
         return ChatResponse(
@@ -281,6 +291,7 @@ class ChatService:
             safety=safety,
             persisted=persisted,
             search_keywords=keywords,
+            capability_warnings=capability_warnings,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
 
@@ -357,11 +368,14 @@ class ChatService:
                 "search_keywords": keywords,
             },
         )
+        medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
         persisted = self._persist_turn(principal, req, conversation_id, full_answer)
         yield StreamEvent(
             event="done",
             data={
                 "persisted": persisted,
                 "latency_ms": int((time.monotonic() - started) * 1000),
+                "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
+                "capability_warnings": capability_warnings,
             },
         )

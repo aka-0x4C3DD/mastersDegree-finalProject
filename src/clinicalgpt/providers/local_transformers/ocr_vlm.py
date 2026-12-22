@@ -33,7 +33,11 @@ def extract_pdf_text_fast_path(
 
     Returns (list of (page_number, text), total_page_count).
     """
-    pdf = pdfium.PdfDocument(pdf_bytes)
+    try:
+        pdf = pdfium.PdfDocument(pdf_bytes)
+    except Exception as exc:
+        # Never leak raw pdfium exception details; surface actionable error.
+        raise ValueError("PDF could not be opened (corrupt or password-protected)") from exc
     try:
         total_pages = len(pdf)
         limit = min(total_pages, max(1, max_pages))
@@ -201,9 +205,14 @@ class LocalDocumentOCRProvider:
         max_pages: int = 20,
         dpi: int = 150,
     ) -> list[OCRPageResult]:
-        fast_pages, total_pages = await asyncio.to_thread(
-            extract_pdf_text_fast_path, pdf_bytes, max_pages=max_pages
-        )
+        try:
+            fast_pages, total_pages = await asyncio.to_thread(
+                extract_pdf_text_fast_path, pdf_bytes, max_pages=max_pages
+            )
+        except ValueError as exc:
+            from clinicalgpt.security.uploads import UploadValidationError
+
+            raise UploadValidationError(str(exc)) from exc
         results: list[OCRPageResult] = []
         trunc_warning = (
             f"PDF truncated to first {max_pages} of {total_pages} pages."

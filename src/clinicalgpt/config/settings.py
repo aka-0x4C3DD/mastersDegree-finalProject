@@ -11,7 +11,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from clinicalgpt.config.defaults import (
@@ -194,7 +202,10 @@ class Settings(BaseSettings):
     local_openai_api_key: SecretStr | None = None
     hf_router_base_url: str = "https://router.huggingface.co/v1"
     hf_endpoint_url: str = ""
-    hf_token: SecretStr | None = None
+    hf_token: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CLINICALGPT_HF_TOKEN", "HF_TOKEN", "hf_token"),
+    )
 
     lancedb_path: Path = Path("lancedb_data")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -301,6 +312,18 @@ class Settings(BaseSettings):
             ret_updates["max_response_bytes"] = self.retrieval_max_response_bytes
         if ret_updates:
             object.__setattr__(self, "retrieval", self.retrieval.model_copy(update=ret_updates))
+
+        # Mirror standard NCBI_API_KEY env var when nested retrieval key is not set
+        import os
+
+        if self.retrieval.ncbi_api_key is None:
+            raw_ncbi = os.environ.get("NCBI_API_KEY", "").strip()
+            if raw_ncbi:
+                object.__setattr__(
+                    self,
+                    "retrieval",
+                    self.retrieval.model_copy(update={"ncbi_api_key": SecretStr(raw_ncbi)}),
+                )
 
         up_updates: dict[str, object] = {}
         if self.upload_max_bytes is not None:

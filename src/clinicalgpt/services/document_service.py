@@ -8,7 +8,11 @@ import importlib.util
 import uuid
 
 from clinicalgpt.config.settings import UploadConfig
-from clinicalgpt.providers.base import DocumentOCRProvider, MedicalVisionProvider
+from clinicalgpt.providers.base import (
+    DocumentOCRProvider,
+    MedicalVisionProvider,
+    ProviderNotReadyError,
+)
 from clinicalgpt.schemas.documents import (
     ChunkInfo,
     DocumentAnalysisResponse,
@@ -17,6 +21,7 @@ from clinicalgpt.schemas.documents import (
     ModalityPrediction,
 )
 from clinicalgpt.security.clinical_safety import build_safety_banner
+from clinicalgpt.security.logging import get_logger
 from clinicalgpt.security.uploads import (
     UploadValidationError,
     private_temp_dir,
@@ -30,6 +35,8 @@ from clinicalgpt.services.parsers import (
 )
 from clinicalgpt.services.retrieval.chunking import chunk_text
 from clinicalgpt.services.term_service import TermService
+
+logger = get_logger("services.document")
 
 
 def is_office_extra_installed() -> bool:
@@ -160,7 +167,14 @@ class DocumentService:
 
         elif ext in {".png", ".jpg", ".jpeg"}:
             if self._vision is not None:
-                modality = await self._vision.classify_modality(validated.data)
+                try:
+                    modality = await self._vision.classify_modality(validated.data)
+                except ProviderNotReadyError:
+                    logger.info("optional_vision_unavailable")
+                    warnings.append(
+                        "Image modality classification unavailable "
+                        "(optional [local-torch] extra not installed)."
+                    )
             ocr_page = await self._ocr.ocr_image(validated.data, page_number=1)
             extracted_text = ocr_page.text[: self._config.max_text_chars]
             ocr_used = ocr_page.ocr_used
@@ -178,11 +192,16 @@ class DocumentService:
             extracted_text = raw_md[: self._config.max_text_chars]
             chunks = chunk_text(extracted_text, doc_prefix=rid[:8])
 
-        medical_terms = (
-            await self._terms.extract_entities(extracted_text[:8000])
-            if (self._terms is not None and extracted_text.strip())
-            else []
-        )
+        medical_terms = []
+        if self._terms is not None and extracted_text.strip():
+            try:
+                medical_terms = await self._terms.extract_entities(extracted_text[:8000])
+            except ProviderNotReadyError:
+                logger.info("optional_bioner_unavailable")
+                warnings.append(
+                    "Medical term extraction unavailable "
+                    "(optional [local-torch] extra not installed)."
+                )
 
         # Preserve deduplicated warnings in order
         unique_warnings = list(dict.fromkeys(w for w in warnings if w))
