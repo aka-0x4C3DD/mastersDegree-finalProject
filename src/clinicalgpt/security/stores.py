@@ -77,6 +77,7 @@ class ChatStore(Protocol):
         conversation_id: str,
         title: str,
         messages: list[ChatMessage],
+        append: bool = False,
         retention_days: int = 30,
         max_conversations: int = 100,
     ) -> ConversationSummary: ...
@@ -177,6 +178,7 @@ class EphemeralChatStore:
         conversation_id: str,
         title: str,
         messages: list[ChatMessage],
+        append: bool = False,
         retention_days: int = 30,
         max_conversations: int = 100,
     ) -> ConversationSummary:
@@ -449,35 +451,39 @@ class SQLiteEncryptedChatStore:
         conversation_id: str,
         title: str,
         messages: list[ChatMessage],
+        append: bool = False,
         retention_days: int = 30,
         max_conversations: int = 100,
     ) -> ConversationSummary:
-        now_dt = datetime.now(UTC)
-        now_ts = now_dt.timestamp()
-        expires_dt = now_dt + timedelta(days=retention_days)
-        expires_ts = expires_dt.timestamp()
-        safe_title = title[:200]
-
-        payload = {
-            "title": safe_title,
-            "messages": [msg.model_dump(mode="json") for msg in messages],
-        }
-        envelope = self._cipher.encrypt(
-            json.dumps(payload, separators=(",", ":")).encode(),
-            user_id=user_id,
-            record_id=conversation_id,
-            purpose="chat",
-        )
-        blob = envelope.to_blob()
-
-        with self._lock:
+        """Store a snapshot or append new messages to a live, user-owned conversation."""
+        with self._lock, self._conn:
+            # Lock before reading so separate workers cannot overwrite each other's turns.
+            self._conn.execute("BEGIN IMMEDIATE")
+            now_dt = datetime.now(UTC)
+            now_ts = now_dt.timestamp()
+            expires_dt = now_dt + timedelta(days=retention_days)
+            safe_title = title[:200]
             existing = self._conn.execute(
-                "SELECT created_at FROM encrypted_conversations "
-                "WHERE user_id = ? AND conversation_id = ?",
-                (user_id, conversation_id),
+                "SELECT user_id, conversation_id, created_at, envelope "
+                "FROM encrypted_conversations "
+                "WHERE user_id = ? AND conversation_id = ? AND expires_at > ?",
+                (user_id, conversation_id, now_ts),
             ).fetchone()
             created_ts = float(existing["created_at"]) if existing else now_ts
+            if append and existing is not None:
+                safe_title, saved = self._decrypt_payload(existing)
+                messages = saved + messages
 
+            payload = {
+                "title": safe_title,
+                "messages": [msg.model_dump(mode="json") for msg in messages],
+            }
+            envelope = self._cipher.encrypt(
+                json.dumps(payload, separators=(",", ":")).encode(),
+                user_id=user_id,
+                record_id=conversation_id,
+                purpose="chat",
+            )
             self._conn.execute(
                 """
                 INSERT INTO encrypted_conversations
@@ -486,6 +492,7 @@ class SQLiteEncryptedChatStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_id, conversation_id) DO UPDATE SET
                     key_id = excluded.key_id,
+                    created_at = excluded.created_at,
                     updated_at = excluded.updated_at,
                     expires_at = excluded.expires_at,
                     message_count = excluded.message_count,
@@ -497,9 +504,9 @@ class SQLiteEncryptedChatStore:
                     envelope.key_id,
                     created_ts,
                     now_ts,
-                    expires_ts,
+                    expires_dt.timestamp(),
                     len(messages),
-                    blob,
+                    envelope.to_blob(),
                 ),
             )
             # Enforce per-user cap by pruning oldest conversations
@@ -515,7 +522,6 @@ class SQLiteEncryptedChatStore:
                 """,
                 (user_id, user_id, max_conversations),
             )
-            self._conn.commit()
 
         return ConversationSummary(
             conversation_id=conversation_id,

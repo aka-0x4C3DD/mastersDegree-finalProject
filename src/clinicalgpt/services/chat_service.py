@@ -162,8 +162,8 @@ class ChatService:
     ) -> bool:
         if not self._can_persist(principal, req) or self._chat_store is None:
             return False
-        updated_history = [
-            *req.history,
+        # Client history is bounded model context and can include unsaved turns.
+        turn = [
             ChatMessage(role="user", content=req.query),
             ChatMessage(role="assistant", content=answer),
         ]
@@ -172,7 +172,8 @@ class ChatService:
             user_id=principal.user_id,
             conversation_id=conversation_id,
             title=title,
-            messages=updated_history,
+            messages=turn,
+            append=True,
             retention_days=self._persistence_cfg.retention_days,
             max_conversations=self._persistence_cfg.max_conversations_per_user,
         )

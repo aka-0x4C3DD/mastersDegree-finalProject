@@ -23,6 +23,7 @@ ClinicalGPT applies defense-in-depth across authentication, cryptography, egress
 - **Ephemeral default**: Chat content lives in memory only across **all** modes — zero `localStorage`, `sessionStorage`, or `IndexedDB` chat persistence.
 - **Optional encrypted server-side persistence (`src/clinicalgpt/security/crypto.py`, `stores.py`)**:
   - Disabled by default; requires both admin enablement (`CLINICALGPT_PERSISTENCE_ENABLED=true` + OIDC) **and** per-user opt-in (`persist=true`).
+  - The most recent 40 client messages provide model context only. Each opted-in turn appends one question and answer to the user's encrypted conversation in a single SQLite transaction. Enabling saving never imports earlier unsaved turns. Expired or deleted history is not restored from the client.
   - Uses local SQLite behind pluggable `SessionStore` / `ChatStore` interfaces.
   - **AES-256-GCM envelope encryption** with 12-byte CSPRNG nonce (`os.urandom(12)`), **HKDF-SHA256** subkeys derived per `(key_id, user_id, record_id)`, and AAD binding `(v1, key_id, purpose, user_id, record_id)` to prevent cross-user/record ciphertext swaps.
   - Supports seamless **key rotation** via `CLINICALGPT_MASTER_KEY_ID` + `CLINICALGPT_KEYRING_JSON`.

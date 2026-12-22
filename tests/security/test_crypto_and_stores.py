@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import stat
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,47 @@ def test_sqlite_encrypted_chat_store_isolation_no_plaintext_and_purge(tmp_path: 
     assert store_v2.purge_expired() >= 1
     assert store_v2.delete_all_for_user("bob") == 1
     store_v2.close()
+
+
+def test_atomic_chat_appends_across_connections_and_expiry(tmp_path: Path) -> None:
+    db = tmp_path / "history.sqlite3"
+    cipher = EnvelopeCipher(active_key_id="v1", keyring={"v1": os.urandom(32)})
+    with (
+        SQLiteEncryptedChatStore(db, cipher) as first,
+        SQLiteEncryptedChatStore(db, cipher) as second,
+    ):
+        first.save_conversation(
+            user_id="alice",
+            conversation_id="shared-id",
+            title="Expired",
+            messages=[ChatMessage(role="user", content="Expired message")],
+            retention_days=0,
+        )
+
+        def append(i: int) -> None:
+            user = "alice" if i % 2 else "bob"
+            store = first if i % 4 < 2 else second
+            store.save_conversation(
+                user_id=user,
+                conversation_id="shared-id",
+                title=user,
+                messages=[
+                    ChatMessage(role="user", content=f"Question {i}"),
+                    ChatMessage(role="assistant", content=f"Answer {i}"),
+                ],
+                append=True,
+            )
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(append, range(40)))
+        for name, start in (("alice", 1), ("bob", 0)):
+            saved = first.get_conversation(name, "shared-id")
+            assert saved is not None and saved.title == name
+            assert len(saved.messages) == 40
+            assert {
+                (q.content, a.content)
+                for q, a in zip(saved.messages[::2], saved.messages[1::2], strict=True)
+            } == {(f"Question {i}", f"Answer {i}") for i in range(start, 40, 2)}
 
 
 def test_sqlite_encrypted_session_store_and_ephemeral_chat_store(tmp_path: Path) -> None:

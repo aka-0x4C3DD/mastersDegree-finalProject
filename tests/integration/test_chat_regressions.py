@@ -13,6 +13,8 @@ from clinicalgpt.config.settings import RetrievalConfig, Settings
 from clinicalgpt.main import create_app
 from clinicalgpt.providers.mocks import MockLLMProvider
 from clinicalgpt.providers.registry import ProviderRegistry
+from clinicalgpt.security.crypto import EnvelopeCipher
+from clinicalgpt.security.stores import SQLiteEncryptedChatStore, SQLiteEncryptedSessionStore
 from clinicalgpt.services.retrieval.service import RetrievalService
 
 
@@ -86,3 +88,77 @@ def test_failed_keyword_rewrite_skips_search(
         assert result["citations"] == []
         assert "Web search skipped" in str(result["capability_warnings"])
         assert "SyntheticUser" not in str(result)
+
+
+@pytest.fixture
+def signed_in(
+    oidc_env: tuple[TestClient, SQLiteEncryptedSessionStore, SQLiteEncryptedChatStore, str, str],
+) -> TestClient:
+    client, sessions, _, sid, _ = oidc_env
+    session = sessions.get(sid)
+    assert session is not None
+    client.cookies.set("clinicalgpt_session", sid)
+    client.cookies.set("clinicalgpt_csrf", session.csrf_token)
+    client.headers.update({"X-CSRF-Token": session.csrf_token, "Origin": "http://127.0.0.1:8000"})
+    return client
+
+
+def test_persisted_history_survives_rolling_context_and_reopen(
+    signed_in: TestClient, mock_providers: ProviderRegistry
+) -> None:
+    client = signed_in
+    history = []
+    cid = "long-chat"
+    counts = []
+    for turn in range(1, 23):
+        result = _chat(
+            client,
+            conversation_id=cid,
+            history=history[-40:],
+            query=f"Question {turn}",
+            persist=True,
+            stream=turn % 2 == 0,
+        )
+        assert result["persisted"] is True
+        detail = client.get(f"/api/v1/conversations/{cid}").json()
+        if turn == 1:
+            first_pair = detail["messages"]
+        if turn >= 20:
+            counts.append(len(detail["messages"]))
+        history.extend(
+            {"role": m["role"], "content": m["content"]} for m in detail["messages"][-2:]
+        )
+
+    assert counts == [40, 42, 44]
+    assert detail["messages"][:2] == first_pair
+    assert detail["title"] == "Question 1"
+    assert client.get("/api/v1/conversations").json()[0]["message_count"] == 44
+    assert isinstance(mock_providers.llm, MockLLMProvider)
+    assert len(mock_providers.llm.last_messages) == 42  # system, context, current user
+
+    settings = client.app.state.settings
+    cipher = EnvelopeCipher(
+        active_key_id=settings.security.master_key_id,
+        keyring=settings.security.resolve_keyring_bytes(),
+    )
+    with SQLiteEncryptedChatStore(settings.chat_persistence.sqlite_path, cipher) as reopened:
+        restored = reopened.get_conversation("alice-reader", cid)
+        assert restored is not None
+        assert restored.model_dump(mode="json") == detail
+
+
+def test_history_is_context_only_even_when_resuming_saving(signed_in: TestClient) -> None:
+    client = signed_in
+    cid = "opt-in"
+    context = [{"role": "user", "content": "Only for the model"}]
+    _chat(client, conversation_id=cid, query="First saved", history=context, persist=True)
+    _chat(client, conversation_id=cid, query="Private turn", persist=False)
+    context.append({"role": "user", "content": "Private turn"})
+    _chat(client, conversation_id=cid, query="Second saved", history=context, persist=True)
+    _chat(client, conversation_id=cid, query="Severe chest pain", persist=True, stream=True)
+    saved = client.get(f"/api/v1/conversations/{cid}").json()["messages"]
+    assert [m["content"] for m in saved if m["role"] == "user"] == [
+        "First saved",
+        "Second saved",
+        "Severe chest pain",
+    ]
