@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from clinicalgpt.schemas.common import NonBlankText
+
 
 class MedicalEntity(BaseModel):
     """Single extracted biomedical entity span."""
@@ -24,7 +26,7 @@ class TermsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    text: str = Field(min_length=1, max_length=20_000)
+    text: NonBlankText = Field(min_length=1, max_length=20_000)
     include_llm_fallback: bool = False
 
 

@@ -57,10 +57,12 @@ def _parse_keyword_json(raw: str) -> list[str]:
     return cleaned
 
 
-def _passages_to_citations(
+def _ground_citations(
     passages: Sequence[RetrievedPassage],
-    verified_ids: Sequence[str],
-) -> list[Citation]:
+    answer: str,
+) -> tuple[list[Citation], list[str]]:
+    allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
+    verified_ids, unverified_ids = verify_cited_ids(answer, allowed_ids)
     verified_set = {vid.lower() for vid in verified_ids}
     citations: list[Citation] = []
     for passage in passages:
@@ -73,10 +75,10 @@ def _passages_to_citations(
                 pmid=passage.pmid,
                 doi=passage.doi,
                 excerpt=passage.content[:300] if passage.content else None,
-                verified=passage.id.lower() in verified_set,
+                verified=passage.id.lower() in verified_set or passage.pmid in verified_set,
             )
         )
-    return citations
+    return citations, unverified_ids
 
 
 def _format_passages_block(passages: Sequence[RetrievedPassage]) -> str:
@@ -244,9 +246,7 @@ class ChatService:
             temperature=req.temperature,
         )
 
-        allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
-        verified_ids, unverified_ids = verify_cited_ids(answer, allowed_ids)
-        citations = _passages_to_citations(passages, verified_ids)
+        citations, unverified_ids = _ground_citations(passages, answer)
 
         medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
         persisted = self._persist_turn(principal, req, conversation_id, answer)
@@ -328,9 +328,7 @@ class ChatService:
             return
 
         full_answer = "".join(parts)
-        allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
-        verified_ids, unverified_ids = verify_cited_ids(full_answer, allowed_ids)
-        citations = _passages_to_citations(passages, verified_ids)
+        citations, unverified_ids = _ground_citations(passages, full_answer)
 
         yield StreamEvent(
             event="citations",

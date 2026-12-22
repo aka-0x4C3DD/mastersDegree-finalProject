@@ -4,8 +4,18 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+
+def _require_nonblank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Text must contain a non-whitespace character")
+    return value  # Preserve input offsets for entity extraction.
+
+
+NonBlankText = Annotated[str, AfterValidator(_require_nonblank)]
 
 
 class TimestampedModel(BaseModel):

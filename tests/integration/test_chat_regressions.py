@@ -13,6 +13,7 @@ from clinicalgpt.config.settings import RetrievalConfig, Settings
 from clinicalgpt.main import create_app
 from clinicalgpt.providers.mocks import MockLLMProvider
 from clinicalgpt.providers.registry import ProviderRegistry
+from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType
 from clinicalgpt.security.crypto import EnvelopeCipher
 from clinicalgpt.security.stores import SQLiteEncryptedChatStore, SQLiteEncryptedSessionStore
 from clinicalgpt.services.retrieval.service import RetrievalService
@@ -162,3 +163,53 @@ def test_history_is_context_only_even_when_resuming_saving(signed_in: TestClient
         "Second saved",
         "Severe chest pain",
     ]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_pubmed_citations_match_only_the_retrieved_references(
+    loopback_settings: Settings, mock_providers: ProviderRegistry, stream: bool
+) -> None:
+    passages = [
+        RetrievedPassage(
+            id=f"PMID:{pmid}",
+            pmid=pmid,
+            title="Synthetic reference",
+            content="Study abstract",
+            source_type=SourceType.PUBMED,
+        )
+        for pmid in ("123", "456", "789")
+    ]
+    answer = "See [PMID:123], [pmid: 456], [123] and [PMID:999]."
+    retrieval = RetrievalService()
+    mock_providers.llm = MockLLMProvider(canned_answer=answer)
+    app = create_app(loopback_settings, providers=mock_providers, retrieval_service=retrieval)
+    with (
+        TestClient(app, base_url="http://127.0.0.1:8000") as client,
+        patch.object(mock_providers.llm, "generate", side_effect=['["Anemia", "anemia"]', answer]),
+        patch.object(retrieval, "retrieve", return_value=passages),
+    ):
+        result = _chat(client, query="Explain anemia", search_web=True, stream=stream)
+        assert result["search_keywords"] == ["Anemia"]
+        assert [c["verified"] for c in result["citations"]] == [True, True, False]
+        assert result["unverified_citation_ids"] == ["999"]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        ("chat", {"query": " \t\n "}),
+        ("chat", {"query": "\u2003\u00a0", "stream": True}),
+        ("chat", {"query": "  ", "document_context": "secret context"}),
+        ("chat", {"query": "\x1c"}),
+        ("terms", {"text": "\t\n "}),
+    ],
+)
+def test_blank_requests_return_sanitized_422_before_inference(
+    loopback_settings: Settings, mock_providers: ProviderRegistry, endpoint: str, payload: dict
+) -> None:
+    app = create_app(loopback_settings, providers=mock_providers)
+    with TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False) as client:
+        response = client.post(f"/api/v1/{endpoint}", json=payload)
+        assert response.status_code == 422
+        assert response.json()["code"] == "validation_error"
+        assert "secret context" not in response.text

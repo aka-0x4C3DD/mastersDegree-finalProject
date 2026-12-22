@@ -69,3 +69,12 @@ def test_verify_cited_ids_flags_fabricated_references() -> None:
     assert verified == ["12345678"]
     assert "99999999" in unverified
     assert "PMC12345" in unverified
+
+
+def test_pubmed_aliases_do_not_match_other_namespaces() -> None:
+    verified, unverified = verify_cited_ids(
+        "[123] [PMID:123] [ref:PMID:123] [PMC123] [PMID:456] [REF:MLP:7]",
+        ["PMID:123", "PMC456", "MLP:7"],
+    )
+    assert verified == ["PMID:123", "MLP:7"]
+    assert unverified == ["PMC123", "456"]

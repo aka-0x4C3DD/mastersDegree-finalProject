@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
-from clinicalgpt.schemas.common import SafetyBanner
+from clinicalgpt.schemas.common import NonBlankText, SafetyBanner
 from clinicalgpt.schemas.medical_terms import MedicalEntity
 
 MessageRole = Literal["system", "user", "assistant"]
@@ -44,7 +44,7 @@ class ChatRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    query: str = Field(min_length=1, max_length=4000)
+    query: NonBlankText = Field(min_length=1, max_length=4000)
     conversation_id: str | None = Field(default=None, max_length=128)
     history: list[ChatMessage] = Field(default_factory=list, max_length=40)
     search_web: bool = False

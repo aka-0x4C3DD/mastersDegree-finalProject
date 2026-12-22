@@ -63,7 +63,10 @@ _RED_FLAG_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
 }
 
-_CITATION_REF_RE = re.compile(r"\[(?:PMID[:\s]*|REF[:\s]*)?([A-Za-z0-9._:/-]{1,64})\]")
+_CITATION_REF_RE = re.compile(
+    r"\[(?:REF[:\s]+)?(PMID[:\s]*\d{1,12}|[A-Za-z0-9._:/-]{1,128})\]", re.I
+)
+_PMID_REF_RE = re.compile(r"PMID[:\s]*(\d{1,12})", re.I)
 
 
 def detect_emergency_red_flags(text: str) -> list[str]:
@@ -75,6 +78,12 @@ def detect_emergency_red_flags(text: str) -> list[str]:
     return matched
 
 
+def _citation_id(value: str) -> str:
+    """Treat numeric and PMID-prefixed references as aliases, preserving other namespaces."""
+    pmid = _PMID_REF_RE.fullmatch(value)
+    return pmid.group(1) if pmid else value
+
+
 def verify_cited_ids(
     answer_text: str,
     allowed_ids: Iterable[str],
@@ -83,13 +92,13 @@ def verify_cited_ids(
 
     Returns (verified_ids, unverified_ids).
     """
-    allowed = {cid.strip().lower(): cid.strip() for cid in allowed_ids if cid.strip()}
+    allowed = {_citation_id(cid.strip()).lower(): cid.strip() for cid in allowed_ids if cid.strip()}
     verified: list[str] = []
     unverified: list[str] = []
     seen: set[str] = set()
 
     for match in _CITATION_REF_RE.finditer(answer_text):
-        raw_id = match.group(1).strip()
+        raw_id = _citation_id(match.group(1))
         key = raw_id.lower()
         if key in seen or key in {"educational", "note", "warning"}:
             continue
