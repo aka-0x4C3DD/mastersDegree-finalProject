@@ -27,6 +27,8 @@ ClinicalGPT applies defense-in-depth across authentication, cryptography, egress
   - **AES-256-GCM envelope encryption** with 12-byte CSPRNG nonce (`os.urandom(12)`), **HKDF-SHA256** subkeys derived per `(key_id, user_id, record_id)`, and AAD binding `(v1, key_id, purpose, user_id, record_id)` to prevent cross-user/record ciphertext swaps.
   - Supports seamless **key rotation** via `CLINICALGPT_MASTER_KEY_ID` + `CLINICALGPT_KEYRING_JSON`.
   - Configurable retention/auto-expiry (`persistence_retention_days`), per-user caps (`persistence_max_conversations_per_user`), permanent deletion, and wipe on logout/expiry.
+  - **Clear Chat vs Delete Saved Conversation:** Clearing the active UI chat resets ephemeral in-memory view state only; deleting a persisted server-side conversation requires explicit `DELETE /api/v1/conversations/{id}` (or `DELETE /api/v1/conversations` for Clear All History), both CSRF-protected and scoped strictly to the authenticated user.
+  - **Outbound search & unavailable de-ID guarantee:** `search_web` defaults to `false`. ClinicalGPT never transmits raw patient queries externally when `search_web` is disabled or when keyword extraction/de-identification is unavailable.
 
 ## 4. Browser, Headers & Output Security
 
@@ -59,17 +61,25 @@ ClinicalGPT applies defense-in-depth across authentication, cryptography, egress
 - **Dependencies**: Locked in `uv.lock`; audited continuously via Dependabot (`uv`, `docker`, `github-actions`), hash-verified `pip-audit` (exported from `uv.lock` without `--no-hashes`), `osv-scanner`, `bandit`, `semgrep`, and `gitleaks`.
 - **GitHub Actions**: Every `uses:` pinned to a live 40-char commit SHA (`# vX.Y.Z`), Node 24+ action majors, minimal `permissions: contents: read` defaults; CI/Security/Container workflows run on both `main` and `main-alt` (push & pull_request).
 - **Upstream drift watch**: `scripts/check-upstream-drift.sh --offline` runs on every PR; `--online` runs weekly via `.github/workflows/upstream-drift.yml` (fails hard on EOL Python; report-only drift on pinned HF models and vendored assets).
-- **Container**: Multi-stage non-root (`10001:10001`) on digest-pinned `python:3.13-slim-trixie` (Debian 13.8), zero compilers/Java/Poppler/Tesseract/curl/wget/`pip`/`ensurepip` in runtime stage, `read_only: true` rootfs, `noexec,nosuid,nodev` `/tmp` tmpfs, writable named volume for LanceDB, `cap_drop: ["ALL"]`, `no-new-privileges:true`, CycloneDX SBOM generated unconditionally via Syft (before Trivy fails), and Trivy gate strictly enforcing `severity: "HIGH,CRITICAL"`, `exit-code: "1"`, `ignore-unfixed: false` (no `.trivyignore` or suppressed severities).
+- **Container**: Multi-stage non-root (**Chainguard Wolfi `65532:65532`**, glibc 2.44, Python 3.15.3) built from digest-pinned `python:3.15-slim-trixie`, zero shells/compilers/Java/Poppler/Tesseract/curl/wget/`pip`/`ensurepip` in runtime stage, `read_only: true` rootfs, `noexec,nosuid,nodev,mode=1777` `/tmp` tmpfs, writable named volume for LanceDB, `cap_drop: ["ALL"]`, `no-new-privileges:true`, CycloneDX SBOM **and** `trivy-results.json` emitted unconditionally (before the strict Trivy `HIGH,CRITICAL`, `exit-code: "1"`, `ignore-unfixed: false` gate using `aquasecurity/trivy-action` pinned to `v0.77.0`; zero `.trivyignore`).
 
-### Container Vulnerability Disposition (Baseline `50852777095` -> Hardened Trixie)
+### Container Runtime & Trivy Comparison (Measured `2026-12-22`, Identical DB)
 
-Baseline CI run `50852777095` on `python:3.13-slim-bookworm` (Debian 12.15) reported **24 findings** (19 OS + 5 `python-pkg`) and **0 findings** across all `/opt/venv` application dependencies:
+All comparisons ran against the exact same Trivy DB downloaded `2026-12-22` (`severity: HIGH,CRITICAL`, `ignore-unfixed: false`):
 
-| Source / Package | Findings (Bookworm Baseline) | Root Cause & Applicability | Fix / Mitigation Status |
-| :--- | :--- | :--- | :--- |
-| `pip` `_vendor` (`msgpack 1.1.2`, `urllib3 2.7.0`, `setuptools 70.3.0`) | 5 HIGH (`CVE-2026-114613`, `GHSA-6v7p-g79w-8964`, `CVE-2025-47273`, `CVE-2026-97687`, `CVE-2026-97689`) | Bundled inside base image's `/usr/local/lib/python3.13/site-packages/pip/_vendor` (not used at runtime; `/opt/venv` has clean `msgpack 1.2.4`, `urllib3 2.8.1`, and no `setuptools`). | **Fixed**: removed `pip`, `pip-*.dist-info`, `ensurepip`, and `/usr/local/bin/pip*` from runtime stage; asserted absent in `container.yml`. |
-| `libsqlite3-0` (Debian 12.15 `3.40.1-2+deb12u2`) | 1 CRITICAL (`CVE-2025-7458`) + 7 HIGH (`CVE-2026-11822`, `11824`, `119373`, `119379`, `119586`, `154739`, `154740`) | Unfixed/deferred in Debian 12.15; reachable only if SQLite persistence is enabled (disabled by default; parameterized SQL only, no FTS5/`.recover`/sessions). | **Upgraded base** to `python:3.13-slim-trixie` (`libsqlite3-0=3.46.1-7+deb13u2`, fixing `CVE-2025-7458`, `CVE-2026-11822`, `CVE-2026-11824`). Remaining CVEs monitored strictly by CI Trivy without ignores. |
-| `zlib1g` (Debian 12.15 `1:1.2.13.dfsg-1+deb12u1`) | 1 CRITICAL (`CVE-2023-45853`) | Marked `will_not_fix` in Debian 12 (`minizip` only; not linked by runtime app code). | **Upgraded base** to `python:3.13-slim-trixie` (`zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1`, tracker status `fixed`). |
-| `gzip`, `dpkg`, `libacl1`, `libncursesw6`/`libtinfo6`/`ncurses-base`/`ncurses-bin`, `libsystemd0`/`libudev1`, `perl-base` | 10 HIGH (`CVE-2026-41992`, `91094`, `54369`, `CVE-2025-69720`, `CVE-2026-16742`, `CVE-2026-9538`) | OS base packages marked `affected`/`fix_deferred` in Debian 12.15; none invoked by the running non-root `uvicorn` process (`read_only: true`, `cap_drop: ["ALL"]`, `no-new-privileges:true`). | **Upgraded base** to `python:3.13-slim-trixie` (`gzip=1.13-1+deb13u1` fixes `CVE-2026-41992`; newer `dpkg`, `libacl1`, `ncurses 6.5`, `systemd 257`, `perl 5.40`). Re-verified on every CI push by Trivy (`exit-code: "1"`, `ignore-unfixed: false`). |
+| Runtime Image | Scope Scanned | Trivy Version | Package Rows | Distinct CVEs | CRITICAL | Decision |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| `python:3.13-slim-bookworm` (Debian 12.15, CI baseline `50852777095`) | Full app + `pip` | `v0.70.0` | 24 (19 OS + 5 `pip`) | — | 2 (`libsqlite3-0`, `zlib1g`) | Replaced |
+| `python:3.13-slim-trixie` (Debian 13.8, pre-`pip`-strip) | Full app + `pip` | `v0.70.0` | 56 (51 OS + 5 `pip`) | 20 (15 OS + 5 `pip`) | 0 | Superseded |
+| `python:3.13-slim-trixie` (Debian 13.8, pre-`pip`-strip) | Full app + `pip` | `v0.77.0` | 56 (51 OS + 5 `pip`) | 20 (15 OS + 5 `pip`) | 0 | Identical findings to `v0.70.0` |
+| `gcr.io/distroless/python3-debian13:nonroot` (Python 3.13.5) | Base only | `v0.77.0` | 41 OS | 22 OS | 0 | Rejected (older Python 3.13.5 + more distinct CVEs) |
+| **`cgr.dev/chainguard/python` (Wolfi, glibc 2.44, Python 3.15.3)** | **Full app + `/opt/venv`** | **`v0.77.0`** | **0** (0 OS + 0 `python-pkg`) | **0** | **0** | **Adopted** (smallest: 744 MB vs 787 MB; SQLite 3.55.0; CA bundle verified; LanceDB/pypdfium2/uvicorn smoke passed) |
 
-> **Note:** Trivy intentionally remains strict (`ignore-unfixed: false`, zero `.trivyignore`). Any residual upstream Debian 13 `affected`/`fix_deferred` CVEs will be surfaced transparently in CI logs alongside the generated CycloneDX SBOM artifact.
+> **Note:** Trivy scanned both classes on the adopted Chainguard image (`wolfi 20230201` `os-pkgs`, 35 packages, `vulns=0`; `python-pkg` `lang-pkgs`, `vulns=0`). Trivy remains strictly configured (`ignore-unfixed: false`, zero `.trivyignore`, `exit-code: "1"`).
+
+### Dependency Pin & Live Advisory Notes (`pyproject.toml` / `uv.lock`)
+
+- **`typer` pinned by `docling-core`:** `docling-core 2.110.0` (optional `[office]` extra) constrains `typer>=0.12.5,<0.28.0`, blocking `typer 0.29.5`. Keep `typer 0.27.3` locked until upstream `docling-core` relaxes `<0.28.0` (**review date: `2027-01-22`**).
+- **`pypdfium2` upgraded** from `5.15.2` → `5.16.0` (compatible with `docling 2.159.1` and Python `3.15.3`).
+- **`python:3.15` adoption verified** across core + `dev` + `office` + `local-torch` resolution, native binary wheels (`lancedb`, `pyarrow`, `cryptography`, `pillow`, `numpy`, `pypdfium2`, `torch`, `docling-parse`), `mypy --strict`, `pytest`, and full Chainguard Wolfi runtime smoke test.
+- **Unfixed upstream `pillow 13.0.0` advisory (`CVE-2026-137940` / `GHSA-rr9w-vmjp-9cg9`, disclosed `2026-12-22`, `fixed_in: []`):** Newly published advisory in `PIL.ImageMath` integer divide/modulo (`INT32_MIN / -1` on mode-`I` TIFF). **Not suppressed** in `pip-audit` (`--strict` remains enabled). **Applicability:** ClinicalGPT rejects TIFF uploads (magic-byte allowlist permits PNG/JPEG only) and never calls `ImageMath`. Upgrade `pillow` immediately once `>13.0.0` is released upstream.

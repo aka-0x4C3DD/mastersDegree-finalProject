@@ -48,12 +48,14 @@ services:
     volumes:
       - "${HF_HOME:-./hf_cache}:/hf_cache:ro"
       # Writable named volume for embedded LanceDB while rootfs stays read_only: true
+      # (Ensure host/volume directory is writable by nonroot UID/GID 65532 when initializing.)
       - "clinicalgpt_lancedb:/var/lib/clinicalgpt/lancedb:rw"
       # Optional encrypted SQLite persistence volume (only needed when CLINICALGPT_PERSISTENCE_ENABLED=true):
       # - "clinicalgpt_data:/var/lib/clinicalgpt/data:rw"
     read_only: true
     tmpfs:
-      - "/tmp:size=64m,noexec,nosuid,nodev,mode=0700"
+      # Sticky world-writable tmpfs allows nonroot UID 65532 to create 0o700/0o600 private subdirs cleanly.
+      - "/tmp:size=64m,noexec,nosuid,nodev,mode=1777"
     cap_drop:
       - "ALL"
     security_opt:
@@ -65,7 +67,7 @@ services:
       test:
         [
           "CMD",
-          "python",
+          "/usr/bin/python3",
           "-c",
           "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)",
         ]
@@ -79,12 +81,12 @@ services:
       # Internal-only bridge reaches optional llama-server / vLLM sidecar without internet egress.
       - llm_internal
 
-  # Optional loopback-internal Mode B inference sidecar (pin image @sha256:<digest> before production use).
+  # Optional loopback-internal Mode B inference sidecar (digest fetched live 2026-12-22).
   # Point clinicalgpt-api at it via CLINICALGPT_LOCAL_OPENAI_BASE_URL=http://llama-server:8080/v1.
   llama-server:
     profiles:
       - "local-gpu"
-    image: "ghcr.io/ggml-org/llama.cpp:server-cuda"
+    image: "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:8ea427ae20c168110d9c6cbbcb0bc9f0d4578ca9223d402906aa1910103e69e5"
     restart: unless-stopped
     command:
       - "--model"

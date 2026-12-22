@@ -5,7 +5,7 @@
 - **Clean v1 cutover**: FastAPI + Uvicorn serving strictly `/api/v1/*` with Pydantic v2 validation and async I/O. Legacy Flask routes, `server/`, and `utils/` are retired on `main-alt`.
 - **Protocol-driven ML providers**: Services depend on abstract provider interfaces, never directly on `torch`, `transformers`, or `huggingface_hub`.
 - **Single Source of Truth (SSOT)**:
-  - Python runtime version: [`.python-version`](../.python-version) (`3.13`, validated against `pyproject.toml` `>=3.12,<3.14`, `Dockerfile`, and `README.md` by `scripts/check-upstream-drift.sh`).
+  - Python runtime version: [`.python-version`](../.python-version) (`3.15`, validated against `pyproject.toml` `>=3.12,<3.16`, `Dockerfile`, and `README.md` by `scripts/check-upstream-drift.sh`).
   - Model profiles & immutable revisions: [`models.toml`](../models.toml) (validated strictly by `clinicalgpt.config.defaults.load_models_manifest`).
   - Frontend vendor integrity: `src/clinicalgpt/static/vendor/vendor-manifest.json` (verified by `scripts/verify-vendor.py`).
 - **Fail-closed security posture**: Loopback default, OIDC required on non-loopback binds, `search_web=false` default, ephemeral in-memory history default, zero pickle weights, and zero `trust_remote_code`.

@@ -28,6 +28,11 @@ Every profile pins 40-character commit SHAs, sets `safetensors = true`, and enfo
 
 ## 3. Running Each Mode
 
+### Token Environment Variables (`HF_TOKEN` & `NCBI_API_KEY`)
+
+- `CLINICALGPT_HF_TOKEN` and `HF_TOKEN` are both accepted by `Settings.hf_token` (`CLINICALGPT_HF_TOKEN` takes precedence if both are set). Use a fine-grained least-privilege read/inference token; never commit tokens or bake them into container layers.
+- `NCBI_API_KEY` mirrors into `retrieval.ncbi_api_key` when set, increasing NCBI E-utilities throughput from 3 req/s to 10 req/s.
+
 ### Mode B — Local OpenAI-Compatible Runtime (Default)
 
 1. Start `llama-server` or `vLLM` bound to loopback `127.0.0.1:8080` serving your chosen profile's LLM.
@@ -80,5 +85,7 @@ Non-loopback binds (`CLINICALGPT_HOST=0.0.0.0` or reverse-proxied deployments) *
 ## 5. Hardened Containers
 
 `docker-compose.yml` provides:
-- Default service `clinicalgpt-api`: `CLINICALGPT_HOST=0.0.0.0` with **fail-closed `CLINICALGPT_AUTH_MODE=oidc`** (required under Docker NAT; configure `CLINICALGPT_OIDC_*` in `.env`), `read_only: true`, writable `clinicalgpt_lancedb` named volume (`/var/lib/clinicalgpt/lancedb`), `tmpfs /tmp` (`noexec,nosuid,nodev,mode=0700`), `cap_drop: ["ALL"]`, `no-new-privileges:true`, `127.0.0.1:8000:8000`, read-only `HF_HOME` mount, `HF_HUB_OFFLINE=1`, `host.docker.internal:host-gateway` default for host-side inference, and split `egress` (official APIs/OIDC) + `llm_internal` (`internal: true`) networks.
-- Optional profile `local-gpu`: `llama-server` template (and commented `vLLM` template) isolated on the `llm_internal` (`internal: true`) Docker network (override `CLINICALGPT_LOCAL_OPENAI_BASE_URL=http://llama-server:8080/v1`). Pin image digests (`@sha256:...`) before production use.
+- Default service `clinicalgpt-api`: built on `python:3.15-slim-trixie` and run on digest-pinned `cgr.dev/chainguard/python` (Wolfi glibc 2.44, Python 3.15.3, **nonroot UID/GID `65532:65532`**, zero shells/`pip`/`ensurepip`/compilers), `CLINICALGPT_HOST=0.0.0.0` with **fail-closed `CLINICALGPT_AUTH_MODE=oidc`** (required under Docker NAT; configure `CLINICALGPT_OIDC_*` in `.env`), `read_only: true`, writable `clinicalgpt_lancedb` named volume (`/var/lib/clinicalgpt/lancedb`, writable by UID `65532`), `tmpfs /tmp` (`noexec,nosuid,nodev,mode=1777` so nonroot `65532` creates private `0o700` subdirs), `cap_drop: ["ALL"]`, `no-new-privileges:true`, `127.0.0.1:8000:8000`, read-only `HF_HOME` mount, `HF_HUB_OFFLINE=1`, `host.docker.internal:host-gateway` default for host-side inference, and split `egress` (official APIs/OIDC) + `llm_internal` (`internal: true`) networks.
+- Optional profile `local-gpu`: digest-pinned `llama-server` (`ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:8ea427ae20c168110d9c6cbbcb0bc9f0d4578ca9223d402906aa1910103e69e5`) and commented `vLLM` template isolated on the `llm_internal` (`internal: true`) Docker network (override `CLINICALGPT_LOCAL_OPENAI_BASE_URL=http://llama-server:8080/v1`).
+
+> **Loopback vs Compose OIDC:** Local `uv run clinicalgpt serve` binds `127.0.0.1:8000` using `auth_mode=local_loopback` without requiring OIDC. Docker Compose binds `0.0.0.0` inside the container behind Docker NAT, so it intentionally requires `auth_mode=oidc` (`CLINICALGPT_OIDC_ISSUER_URL`, `CLINICALGPT_OIDC_CLIENT_ID`, `CLINICALGPT_OIDC_REDIRECT_URI`). Ensure any mounted host directory for `clinicalgpt_lancedb` (or optional `clinicalgpt_data` SQLite persistence) is writable by UID/GID `65532`.

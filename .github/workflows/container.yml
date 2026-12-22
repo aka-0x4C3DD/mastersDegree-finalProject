@@ -62,18 +62,31 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify non-root user & absent build/native tools
+      - name: Verify non-root user, read-only rootfs, /tmp & absent tools
         run: |
-          docker run --rm --entrypoint id clinicalgpt:ci
-          docker run --rm --entrypoint python clinicalgpt:ci -c "
-          import os, shutil, sys
-          assert os.getuid() == 10001 and os.getgid() == 10001, (os.getuid(), os.getgid())
-          for tool in ('gcc', 'git', 'curl', 'wget', 'java', 'pdftoppm', 'tesseract', 'pip', 'pip3'):
+          docker run --rm --read-only \
+            --tmpfs /tmp:size=64m,noexec,nosuid,nodev,mode=1777 \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --entrypoint /usr/bin/python3 clinicalgpt:ci -c "
+          import os, pathlib, shutil, sqlite3, ssl, sys, tempfile
+          assert os.getuid() == 65532 and os.getgid() == 65532, (os.getuid(), os.getgid())
+          for tool in ('sh', 'bash', 'gcc', 'git', 'curl', 'wget', 'java', 'pdftoppm', 'tesseract', 'pip', 'pip3'):
               assert shutil.which(tool) is None, f'forbidden tool present: {tool}'
-          import pathlib
-          assert not pathlib.Path('/usr/local/lib/python3.13/ensurepip').exists(), 'ensurepip present'
-          assert not list(pathlib.Path('/usr/local/lib/python3.13/site-packages').glob('pip*')), 'pip present'
-          print('Container hardening assertions passed')
+          py_mm = f'{sys.version_info.major}.{sys.version_info.minor}'
+          assert not pathlib.Path(f'/usr/lib/python{py_mm}/ensurepip').exists(), 'ensurepip present'
+          assert not list(pathlib.Path(f'/usr/lib/python{py_mm}/site-packages').glob('pip*')), 'base pip present'
+          assert not list(pathlib.Path(f'/opt/venv/lib/python{py_mm}/site-packages').glob('pip*')), 'venv pip present'
+          assert pathlib.Path(ssl.get_default_verify_paths().cafile).is_file(), 'CA bundle missing'
+          with tempfile.NamedTemporaryFile(dir='/tmp', delete=True) as fh:
+              fh.write(b'ok')
+          try:
+              pathlib.Path('/app/.write-check').write_text('no')
+          except OSError:
+              pass
+          else:
+              raise AssertionError('rootfs is unexpectedly writable')
+          import clinicalgpt, fastapi, uvicorn, pydantic, httpx, openai, huggingface_hub, cryptography, lancedb, pyarrow, pypdfium2, PIL, joserfc
+          print(f'Container hardening assertions passed (Python {py_mm}, sqlite={sqlite3.sqlite_version}, uid={os.getuid()})')
           "
 
       - name: Generate CycloneDX SBOM via Syft
@@ -94,9 +107,32 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Scan image with Trivy (HIGH,CRITICAL)
+      - name: Generate Trivy JSON report (v0.77.0)
+        if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: "v0.77.0"
+          scan-type: "image"
+          image-ref: "clinicalgpt:ci"
+          severity: "HIGH,CRITICAL"
+          exit-code: "0"
+          ignore-unfixed: false
+          format: "json"
+          output: "trivy-results.json"
+
+      - name: Upload Trivy JSON report artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clinicalgpt-trivy-results
+          path: trivy-results.json
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Scan image with Trivy (strict HIGH,CRITICAL gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: "v0.77.0"
           scan-type: "image"
           image-ref: "clinicalgpt:ci"
           severity: "HIGH,CRITICAL"

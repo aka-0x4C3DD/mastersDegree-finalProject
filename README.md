@@ -1,6 +1,6 @@
 # ClinicalGPT (`main-alt`)
 
-[![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB.svg)](.python-version)
+[![Python 3.15](https://img.shields.io/badge/python-3.15-3776AB.svg)](.python-version)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](pyproject.toml)
 [![uv](https://img.shields.io/badge/uv-lockfile-DE5FE9.svg)](uv.lock)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97-models.toml-FFD21E.svg)](models.toml)
@@ -41,7 +41,7 @@ Detailed diagrams and component contracts live in [docs/architecture.md](docs/ar
 
 ## Deployment Modes & Model Profiles
 
-Runtime Python version is single-sourced in [`.python-version`](.python-version) (`3.13`); `pyproject.toml` supports `>=3.12,<3.14`.
+Runtime Python version is single-sourced in [`.python-version`](.python-version) (`3.15`); `pyproject.toml` supports `>=3.12,<3.16`.
 
 | Mode | `CLINICALGPT_EXECUTION_MODE` | Target Runtime | PHI Posture |
 | :--- | :--- | :--- | :--- |
@@ -98,7 +98,7 @@ uv run clinicalgpt serve
 
 ### Docker Usage
 
-Pre-fetch pinned model weights into `./hf_cache` for offline Mode B runs, configure `CLINICALGPT_OIDC_*` in `.env` (required because the container binds `0.0.0.0` behind Docker NAT and fails closed without OIDC), then start the hardened container (`read_only: true`, writable `clinicalgpt_lancedb` volume, non-root `10001:10001`, `cap_drop: ["ALL"]`, loopback port `127.0.0.1:8000`):
+Pre-fetch pinned model weights into `./hf_cache` for offline Mode B runs, configure `CLINICALGPT_OIDC_*` in `.env` (required because the container binds `0.0.0.0` behind Docker NAT and fails closed without OIDC), then start the hardened container (`read_only: true`, writable `clinicalgpt_lancedb` volume, Chainguard Wolfi nonroot `65532:65532`, `cap_drop: ["ALL"]`, loopback port `127.0.0.1:8000`):
 
 ```bash
 docker compose up --build
@@ -147,7 +147,7 @@ POST /api/v1/chat
 - **Privacy-first history** — ephemeral in-memory chat by default (zero `localStorage`, `sessionStorage`, or `IndexedDB` chat content). Optional SQLite persistence uses AES-256-GCM envelope encryption with HKDF-SHA256 per-user/record subkeys and key rotation (admin-enabled **and** user opted-in; disabled by default).
 - **Zero PHI in logs or default outbound requests** — structured JSON logging to `stdout` without queries, responses, OCR text, or filenames; `Cache-Control: no-store` on `/api/v1/*`; strict SSRF-safe HTTPS allowlist with IP pinning.
 - **Strict frontend CSP** — self-hosted assets only, DOMPurify sanitization, zero `unsafe-inline` / `unsafe-eval` for scripts.
-- **Container & base-image notes** — `Dockerfile` pins `python:3.13-slim-trixie` (Debian 13.8) and removes runtime `pip`/`ensurepip`; `container.yml` emits the CycloneDX SBOM even if Trivy fails on upstream OS advisories. See [docs/security-model.md](docs/security-model.md) for the vulnerability disposition table.
+- **Container & base-image notes** — `Dockerfile` builds on `python:3.15-slim-trixie` and runs on digest-pinned `cgr.dev/chainguard/python` (Wolfi glibc 2.44, Python 3.15.3, nonroot `65532:65532`, **0 HIGH/CRITICAL CVEs** under Trivy v0.77.0); `container.yml` emits both CycloneDX SBOM and `trivy-results.json` even if Trivy fails. See [docs/security-model.md](docs/security-model.md) for the full comparison table.
 
 Full threat model and controls: [docs/security-model.md](docs/security-model.md).
 
