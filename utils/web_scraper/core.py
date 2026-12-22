@@ -4,7 +4,7 @@ Core functionality for searching medical sites
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
-from .config import get_search_settings
+from .config import get_search_settings, is_trusted_domain
 from .providers import SEARCH_PROVIDERS
 from .utils import sanitize_query
 
@@ -22,7 +22,7 @@ def search_medical_sites(query, max_results=None):
     """
     # Sanitize the query
     sanitized_query = sanitize_query(query)
-    logger.info(f"Searching medical sites for: {sanitized_query}")
+    logger.info("Searching medical sites")
     
     # Get settings from config (or use override if provided)
     settings = get_search_settings()
@@ -46,7 +46,9 @@ def search_medical_sites(query, max_results=None):
                 results = future.result()
                 if results:
                     logger.info(f"{search_name} returned {len(results)} results")
-                    all_results.extend(results)
+                    all_results.extend(
+                        item for item in results if is_trusted_domain(item.get("source"))
+                    )
             except Exception as e:
                 logger.error(f"Error in {search_name}: {str(e)}")
     

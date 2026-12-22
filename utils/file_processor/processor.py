@@ -1,48 +1,31 @@
-"""
-Core file processing module that dispatches to format-specific handlers.
-"""
-import os
+"""Dispatch uploads to the appropriate file handler."""
+
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-def process_file(file, model, tokenizer, device):
-    """Process different types of medical files
-    
-    Args:
-        file: File object from Flask's request.files
-        model: The loaded ClinicalGPT model
-        tokenizer: The loaded tokenizer
-        device: The device (CPU/GPU) to run inference on
-    
-    Returns:
-        Dictionary with processed results
-    """
-    filename = file.filename
-    file_ext = os.path.splitext(filename)[1].lower()
-    
+
+def process_file(file, model_manager):
+    """Load only the selected format's dependencies and reuse the configured model."""
+    extension = Path(file.filename).suffix.lower()
     try:
-        # Import handlers here to avoid circular imports
-        from .text_processor import process_text_file
-        from .csv_processor import process_csv_file
-        from .json_processor import process_json_file
-        from .image_processor import process_image_file
-        from .pdf_processor import process_pdf_file
-        
-        # Process file based on extension
-        if file_ext == '.txt':
-            return process_text_file(file, model, tokenizer, device)
-        elif file_ext == '.csv':
-            return process_csv_file(file, model, tokenizer, device)
-        elif file_ext == '.json':
-            return process_json_file(file, model, tokenizer, device)
-        elif file_ext in ['.jpg', '.jpeg', '.png']:
-            return process_image_file(file, model, tokenizer, device)
-        elif file_ext == '.pdf':
-            return process_pdf_file(file, model, tokenizer, device)
-        else:
-            return {"error": f"Unsupported file type: {file_ext}"}
-    
-    except Exception as e:
-        logger.error(f"Error processing file {filename}: {str(e)}")
-        return {"error": f"Error processing file: {str(e)}"}
+        if extension == '.txt':
+            from .text_processor import process_text_file
+            return process_text_file(file, model_manager)
+        if extension == '.csv':
+            from .csv_processor import process_csv_file
+            return process_csv_file(file, model_manager)
+        if extension == '.json':
+            from .json_processor import process_json_file
+            return process_json_file(file, model_manager)
+        if extension in {'.jpg', '.jpeg', '.png'}:
+            from .image_processor import process_image_file
+            return process_image_file(file, model_manager)
+        if extension == '.pdf':
+            from .pdf_processor import process_pdf_file
+            return process_pdf_file(file, model_manager)
+        return {'error': 'Unsupported file type'}
+    except Exception as exc:
+        logger.error("File processing failed (%s)", type(exc).__name__)
+        return {'error': 'File processing failed'}

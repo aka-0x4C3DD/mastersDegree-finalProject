@@ -371,13 +371,13 @@ Edit `config.ini` to modify the list of trusted medical sources.
 - File processing utilities
   - Support for various document formats
   - Medical term extraction
-- Medical term detection
+- Medical term detection through the shared model manager, with a local vocabulary fallback
 - Text analysis tools
 
 ### Code Organization
 - **Modular Architecture**: Components are organized into focused, reusable modules
 - **Strategy Pattern**: Used for model distribution across different hardware setups
-- **Legacy Support**: Backward compatibility layers for evolving interfaces
+- **Shared inference** routes chat and document analysis through the same model manager. Import the file and web tools from the `utils.file_processor` and `utils.web_scraper` packages.
 - **Clear Separation of Concerns**: Each module handles specific functionality
 
 <div align="center">
@@ -392,6 +392,14 @@ Edit `config.ini` to modify the list of trusted medical sources.
 - `POST /api/process-file`: Analyze medical files
 - `GET /api/device-info`: Hardware acceleration info
 - `GET /api/info`: API capabilities and status
+
+### Search privacy
+
+Web search is off by default. Send the boolean `search_web: true` to opt in for one question.
+The local model selects terms from the question, and only terms in the built-in medical vocabulary
+can reach search providers. If the model fails or no terms qualify, the app answers locally and
+returns `search_skipped: true`. The API ignores user-supplied `search_term` overrides.
+Even a medical term can reveal sensitive information. Use synthetic examples only.
 
 ### Sample Request
 

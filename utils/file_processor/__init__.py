@@ -1,18 +1,6 @@
-"""
-ClinicalGPT Medical Assistant - File Processing Package
-This package handles processing and analysis of various medical file formats.
-"""
-import logging
+"""Public entry points for the file-processing package."""
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-# Import main functions for easy access
-from .processor import process_file
 from .medical_terms import detect_medical_terms
+from .processor import process_file
 
-# Other modules are imported as needed by the processor
+__all__ = ["detect_medical_terms", "process_file"]
