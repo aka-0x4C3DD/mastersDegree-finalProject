@@ -394,49 +394,105 @@ if mode == "online":
     else:
         try:
             vdata = json.loads(vendor_manifest.read_text(encoding="utf-8"))
-            assets = vdata.get("assets", vdata) if isinstance(vdata, dict) else []
-            repo_map = {
-                "bootstrap": "twbs/bootstrap",
-                "font-awesome": "FortAwesome/Font-Awesome",
-                "fontawesome": "FortAwesome/Font-Awesome",
-                "marked": "markedjs/marked",
-                "dompurify": "cure53/DOMPurify",
-            }
-            seen_pkgs: dict[str, str] = {}
-            if isinstance(assets, list):
-                for item in assets:
-                    if isinstance(item, dict):
-                        name = str(item.get("name", item.get("package", ""))).lower()
-                        ver = str(item.get("version", ""))
-                        if name and ver:
-                            seen_pkgs.setdefault(name, ver)
-            elif isinstance(assets, dict):
-                for name, item in assets.items():
-                    if isinstance(item, dict) and item.get("version"):
-                        seen_pkgs.setdefault(name.lower(), str(item["version"]))
+            if isinstance(vdata, list):
+                assets = vdata
+            elif isinstance(vdata, dict) and isinstance(vdata.get("assets"), list):
+                assets = vdata["assets"]
+            elif isinstance(vdata, dict) and all(isinstance(v, dict) for v in vdata.values()):
+                assets = [{"name": k, **v} for k, v in vdata.items()]
+            else:
+                add_error("vendor-manifest.json must be a non-empty JSON array or object mapping")
+                assets = []
 
-            for pkg_name, pinned_ver in sorted(seen_pkgs.items()):
-                gh_repo = None
-                for key, repo in repo_map.items():
-                    if key in pkg_name:
-                        gh_repo = repo
-                        break
-                if not gh_repo:
-                    continue
-                try:
-                    rel = fetch_json(f"https://api.github.com/repos/{gh_repo}/releases/latest")
-                    if isinstance(rel, dict) and rel.get("tag_name"):
-                        latest_tag = str(rel["tag_name"]).lstrip("v")
-                        if latest_tag != pinned_ver.lstrip("v"):
+            if not assets:
+                add_error("vendor-manifest.json contains 0 asset entries")
+            else:
+                repo_map = {
+                    "bootstrap": "twbs/bootstrap",
+                    "font-awesome": "FortAwesome/Font-Awesome",
+                    "fontawesome": "FortAwesome/Font-Awesome",
+                    "marked": "markedjs/marked",
+                    "dompurify": "cure53/DOMPurify",
+                }
+                seen_pkgs: dict[str, str] = {}
+                for item in assets:
+                    if not isinstance(item, dict):
+                        add_error(f"vendor-manifest.json contains non-object entry: {item!r}")
+                        continue
+                    name = str(item.get("name", item.get("package", ""))).strip().lower()
+                    ver = str(item.get("version", "")).strip()
+                    if not name or not ver:
+                        add_error(f"vendor-manifest.json entry missing package/version: {item!r}")
+                        continue
+                    if name in seen_pkgs and seen_pkgs[name] != ver:
+                        add_error(
+                            f"Vendor {name}: conflicting pinned versions in manifest ({seen_pkgs[name]} vs {ver})"
+                        )
+                    seen_pkgs.setdefault(name, ver)
+
+                add_note(
+                    f"vendor-manifest.json parsed ({len(assets)} file entries across {len(seen_pkgs)} unique packages)"
+                )
+
+                def _parse_semver(raw: str) -> tuple[tuple[int, ...], bool, str] | None:
+                    cleaned = raw.strip().lstrip("vV")
+                    m = re.fullmatch(r"(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?", cleaned)
+                    if not m:
+                        return None
+                    nums = tuple(int(p) for p in m.group(1).split("."))
+                    pre = m.group(2) or ""
+                    return nums, (not pre), pre
+
+                for pkg_name, pinned_ver in sorted(seen_pkgs.items()):
+                    gh_repo = None
+                    for key, repo in repo_map.items():
+                        if key in pkg_name:
+                            gh_repo = repo
+                            break
+                    if not gh_repo:
+                        add_warning(f"Vendor {pkg_name}: no upstream GitHub mapping configured")
+                        continue
+                    try:
+                        rel = fetch_json(f"https://api.github.com/repos/{gh_repo}/releases/latest")
+                        if not isinstance(rel, dict) or not rel.get("tag_name"):
+                            add_warning(f"Vendor {pkg_name}: upstream release response missing tag_name")
+                            continue
+                        latest_tag = str(rel["tag_name"]).lstrip("vV")
+                        if rel.get("prerelease"):
+                            add_note(
+                                f"Vendor {pkg_name}: skipping prerelease upstream tag {latest_tag} (pinned={pinned_ver})"
+                            )
+                            continue
+                        p_sem = _parse_semver(pinned_ver)
+                        l_sem = _parse_semver(latest_tag)
+                        if p_sem is None or l_sem is None:
+                            if latest_tag != pinned_ver.lstrip("vV"):
+                                add_warning(
+                                    f"Vendor {pkg_name}: upstream tag {latest_tag} differs from pinned {pinned_ver} [report-only]"
+                                )
+                            else:
+                                add_note(f"Vendor {pkg_name}: up to date at {pinned_ver}")
+                            continue
+                        # Compare core numeric tuple (pad to equal length), then release vs prerelease
+                        max_len = max(len(p_sem[0]), len(l_sem[0]))
+                        p_core = p_sem[0] + (0,) * (max_len - len(p_sem[0]))
+                        l_core = l_sem[0] + (0,) * (max_len - len(l_sem[0]))
+                        p_key = (p_core, p_sem[1], p_sem[2])
+                        l_key = (l_core, l_sem[1], l_sem[2])
+                        if l_key > p_key:
                             add_warning(
                                 f"Vendor {pkg_name}: newer upstream release {latest_tag} (pinned={pinned_ver}) [report-only]"
                             )
+                        elif l_key < p_key:
+                            add_note(
+                                f"Vendor {pkg_name}: pinned {pinned_ver} is ahead of latest GitHub release {latest_tag}"
+                            )
                         else:
                             add_note(f"Vendor {pkg_name}: up to date at {pinned_ver}")
-                except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-                    add_warning(f"Vendor {pkg_name}: GitHub release check failed ({exc})")
+                    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                        add_warning(f"Vendor {pkg_name}: GitHub release check failed ({exc})")
         except (OSError, ValueError) as exc:
-            add_warning(f"Failed to parse vendor-manifest.json: {exc}")
+            add_error(f"Failed to parse vendor-manifest.json: {exc}")
 
 # ---------------------------------------------------------------------------
 # 3. Emit Step Summary (if running in GitHub Actions)
