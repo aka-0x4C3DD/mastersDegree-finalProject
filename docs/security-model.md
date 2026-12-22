@@ -28,7 +28,8 @@ ClinicalGPT applies defense-in-depth across authentication, cryptography, egress
   - Supports seamless **key rotation** via `CLINICALGPT_MASTER_KEY_ID` + `CLINICALGPT_KEYRING_JSON`.
   - Configurable retention/auto-expiry (`persistence_retention_days`), per-user caps (`persistence_max_conversations_per_user`), permanent deletion, and wipe on logout/expiry.
   - **Clear Chat vs Delete Saved Conversation:** Clearing the active UI chat resets ephemeral in-memory view state only; deleting a persisted server-side conversation requires explicit `DELETE /api/v1/conversations/{id}` (or `DELETE /api/v1/conversations` for Clear All History), both CSRF-protected and scoped strictly to the authenticated user.
-  - **Outbound search & unavailable de-ID guarantee:** `search_web` defaults to `false`. ClinicalGPT never transmits raw patient queries externally when `search_web` is disabled or when keyword extraction/de-identification is unavailable.
+  - **Outbound search** uses the server default (off by default) only when the request omits `search_web`. An explicit `false` skips both keyword generation and retrieval. Failed or invalid keyword generation skips retrieval and returns a warning. The service never falls back to extracting words from the original question.
+  - **Limits of de-identification** apply even to well-formed model output. Keyword checks reject some obvious identifiers but cannot reliably detect names or all PHI. The search switch controls retrieval only. Remote inference still sends prompts to the configured model provider.
 
 ## 4. Browser, Headers & Output Security
 

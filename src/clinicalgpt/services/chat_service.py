@@ -29,67 +29,32 @@ _KEYWORD_SYSTEM_PROMPT = (
     "Exclude all personal identifiers, names, dates, phone numbers, and MRNs. "
     "Respond ONLY with a JSON array of short keyword strings."
 )
-_FALLBACK_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]{3,}")
-_STOPWORDS = frozenset(
-    {
-        "what",
-        "when",
-        "where",
-        "which",
-        "that",
-        "this",
-        "with",
-        "from",
-        "about",
-        "does",
-        "have",
-        "could",
-        "would",
-        "should",
-        "please",
-        "explain",
-        "tell",
-        "mean",
-        "more",
-        "into",
-        "your",
-    }
-)
+# Reject obvious identifiers even in well-formed output. This is not a PHI classifier.
+_UNSAFE_KEYWORD = re.compile(r"@|://|\b(?:mrn|dob|ssn)\b|(?:\d[ ()./-]*){5}", re.IGNORECASE)
 
 
-def _fallback_keywords(query: str, max_keywords: int = 7) -> list[str]:
+def _parse_keyword_json(raw: str) -> list[str]:
+    """Accept only a complete, bounded keyword array. Never salvage partial output."""
+    parsed = json.loads(raw)
+    if not isinstance(parsed, list) or not 1 <= len(parsed) <= 7:
+        return []
+    cleaned: list[str] = []
     seen: set[str] = set()
-    keywords: list[str] = []
-    for match in _FALLBACK_WORD_RE.finditer(query):
-        word = match.group(0).lower()
-        if word in _STOPWORDS or word in seen:
-            continue
-        seen.add(word)
-        keywords.append(word)
-        if len(keywords) >= max_keywords:
-            break
-    return keywords or ["clinical"]
-
-
-def _parse_keyword_json(raw: str, *, fallback_query: str, max_keywords: int = 7) -> list[str]:
-    match = re.search(r"\[.*\]", raw, re.DOTALL)
-    if match:
-        try:
-            parsed = json.loads(match.group(0))
-            if isinstance(parsed, list):
-                cleaned: list[str] = []
-                for item in parsed:
-                    if isinstance(item, str):
-                        kw = " ".join(item.split()).strip()[:64]
-                        if kw and kw.lower() not in {k.lower() for k in cleaned}:
-                            cleaned.append(kw)
-                    if len(cleaned) >= max_keywords:
-                        break
-                if cleaned:
-                    return cleaned
-        except ValueError:
-            pass
-    return _fallback_keywords(fallback_query, max_keywords=max_keywords)
+    for item in parsed:
+        if not isinstance(item, str):
+            return []
+        keyword = " ".join(item.split())
+        if (
+            len(keyword) > 64
+            or not any(char.isalpha() for char in keyword)
+            or _UNSAFE_KEYWORD.search(keyword)
+        ):
+            return []
+        key = keyword.casefold()
+        if key not in seen:
+            cleaned.append(keyword)
+            seen.add(key)
+    return cleaned
 
 
 def _passages_to_citations(
@@ -150,10 +115,10 @@ class ChatService:
         ]
         try:
             raw = await self._llm.generate(rewrite_messages, max_tokens=128, temperature=0.0)
-            return _parse_keyword_json(raw, fallback_query=query, max_keywords=7)
+            return _parse_keyword_json(raw)
         except Exception as exc:
-            logger.warning("keyword_rewrite_fallback", extra={"error_type": type(exc).__name__})
-            return _fallback_keywords(query, max_keywords=7)
+            logger.warning("keyword_rewrite_failed", extra={"error_type": type(exc).__name__})
+            return []
 
     def _can_persist(self, principal: UserPrincipal, req: ChatRequest) -> bool:
         return bool(
@@ -213,13 +178,19 @@ class ChatService:
         )
         return True
 
-    async def _prepare_context(self, req: ChatRequest) -> tuple[list[str], list[RetrievedPassage]]:
-        should_search = req.search_web if req.search_web else self._search_web_default
+    async def _prepare_context(
+        self, req: ChatRequest
+    ) -> tuple[list[str], list[RetrievedPassage], list[str]]:
+        should_search = (
+            req.search_web if "search_web" in req.model_fields_set else self._search_web_default
+        )
         if not should_search or self._retrieval is None:
-            return [], []
+            return [], [], []
         keywords = await self._rewrite_keywords(req.query)
+        if not keywords:
+            return [], [], ["Web search skipped because search keywords could not be validated."]
         passages = await self._retrieval.retrieve(RetrievalQuery(keywords=keywords, max_results=5))
-        return keywords, passages
+        return keywords, passages, []
 
     async def _extract_optional_terms(self, query: str) -> tuple[list[MedicalEntity], list[str]]:
         if self._terms is None:
@@ -264,7 +235,7 @@ class ChatService:
                 latency_ms=int((time.monotonic() - started) * 1000),
             )
 
-        keywords, passages = await self._prepare_context(req)
+        keywords, passages, search_warnings = await self._prepare_context(req)
         messages = self._build_messages(req, passages)
         answer = await self._llm.generate(
             messages,
@@ -291,7 +262,7 @@ class ChatService:
             safety=safety,
             persisted=persisted,
             search_keywords=keywords,
-            capability_warnings=capability_warnings,
+            capability_warnings=search_warnings + capability_warnings,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
 
@@ -335,7 +306,7 @@ class ChatService:
             )
             return
 
-        keywords, passages = await self._prepare_context(req)
+        keywords, passages, search_warnings = await self._prepare_context(req)
         messages = self._build_messages(req, passages)
         parts: list[str] = []
 
@@ -376,6 +347,6 @@ class ChatService:
                 "persisted": persisted,
                 "latency_ms": int((time.monotonic() - started) * 1000),
                 "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
-                "capability_warnings": capability_warnings,
+                "capability_warnings": search_warnings + capability_warnings,
             },
         )
