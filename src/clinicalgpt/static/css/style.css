@@ -462,6 +462,22 @@ body {
     font-size: 0.88rem;
 }
 
+.capability-warning-box {
+    background-color: #f1f5f9;
+    color: var(--muted-text);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid #64748b;
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin-top: 10px;
+    font-size: 0.82rem;
+}
+
+.capability-warning-box ul {
+    margin: 4px 0 0;
+    padding-left: 1.15rem;
+}
+
 .error-message {
     color: #58151c;
     background-color: var(--danger-bg);

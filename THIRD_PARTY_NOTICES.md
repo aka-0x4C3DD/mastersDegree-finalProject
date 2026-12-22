@@ -62,16 +62,12 @@ Frontend assets under `src/clinicalgpt/static/vendor/` are self-hosted (zero run
 - **Bootstrap `5.3.9`** (`MIT`)
   - `vendor/bootstrap/css/bootstrap.min.css` — `sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX`
   - `vendor/bootstrap/js/bootstrap.bundle.min.js` — `sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu`
-- **Font Awesome Free `6.7.2`** (`CC-BY-4.0 AND OFL-1.1 AND MIT` — Icons: CC-BY-4.0; Fonts: SIL OFL 1.1; Code: MIT)
-  - `vendor/fontawesome/css/all.min.css` — `sha384-nRgPTkuX86pH8yjPJUAFuASXQSSl2/bBUiNV47vSYpKFxHJhbcrGnmlYpYJMeD7a`
-  - `vendor/fontawesome/webfonts/fa-brands-400.ttf` — `sha384-sVbZUNVZWPj8bqWYhryjUx8yliiq0NTMCDoGRhWBdl9049SfaNwMH4zKcYUCHYsC`
-  - `vendor/fontawesome/webfonts/fa-brands-400.woff2` — `sha384-5bQWftm2RhZySCFP7cLHM9Q0J7z6ky5sbicvUH56HGBRUDIGyAj52Py3qqJcISlb`
-  - `vendor/fontawesome/webfonts/fa-regular-400.ttf` — `sha384-k2+OiOWuJnJ+ykFVRnXlmenTtZk09Iyc9bQxTdLsGHVb5z94VFyPDZcc8KoTfhTQ`
-  - `vendor/fontawesome/webfonts/fa-regular-400.woff2` — `sha384-Z05gtC6+ONF8+7LTo5Vz1F6CZZS7YFou0LyBMChIU/hvIv6nbDo9UpXr8qKbFUPq`
-  - `vendor/fontawesome/webfonts/fa-solid-900.ttf` — `sha384-BgBSLF2YWxewkUxcUBiIIkLEfhga95l3wB6uwJJTqOK9KrccAVTfGj2+U8ZI6KpY`
-  - `vendor/fontawesome/webfonts/fa-solid-900.woff2` — `sha384-77y8nNGW9eYPJKjLxoeFrOIkHDBkRk9yWR1JHddn++xVgG4hAQIyuDbKcPV/Cjh5`
-  - `vendor/fontawesome/webfonts/fa-v4compatibility.ttf` — `sha384-4QZPVj3VMwLrdBjvahsaEjW6vK17Fiq8Kr0f923UmlvNhw5mTPgv4RZ7/M4B9b1O`
-  - `vendor/fontawesome/webfonts/fa-v4compatibility.woff2` — `sha384-Uy/KccGyZLu1jwi6YCDR9/POuHg5TwhzCxLClb5wnGswbKJAibUvdHlrv0ixldrp`
+- **Font Awesome Free `7.3.1`** (`CC-BY-4.0 AND OFL-1.1 AND MIT` — Icons: CC-BY-4.0; Fonts: SIL OFL 1.1; Code: MIT)
+  - `vendor/fontawesome/css/all.min.css` — `sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS`
+  - `vendor/fontawesome/webfonts/fa-brands-400.woff2` — `sha384-QSzlW1NKpLQ4F3Vyt5v6/78tJC+q3tbKZBx6mmL4357XJJMQwKo3s0VxJ0Fp8l78`
+  - `vendor/fontawesome/webfonts/fa-regular-400.woff2` — `sha384-78Wu/Ea/cmf/TbrN4bDVNmemhBWOSesv4mzA40dUVsj9Hb5E2CTaukY/7qGGVmBg`
+  - `vendor/fontawesome/webfonts/fa-solid-900.woff2` — `sha384-TeBDWCQ2a4tojAZRcJzXsEgFI2EzW27W0GYt9HIpqXdUiPIauuYxz9RpAgJM1x9+`
+  - `vendor/fontawesome/webfonts/fa-v4compatibility.woff2` — `sha384-8KTmqdoloZhvcK32d80Lp8nxp3p7P6hdL/QoVw5cbuiay6wfLwRGcPwp6tdkAaBu`
 - **Marked `18.4.2`** (`MIT`)
   - `vendor/marked/marked.min.js` — `sha384-QvXNYvhpa+lukFijvdYPjJP+Qm5GmSdn1bMcP3nmWpGuIacZRn49EQA41RxKqYFT`
 - **DOMPurify `3.5.2`** (`Apache-2.0 OR MPL-2.0`)

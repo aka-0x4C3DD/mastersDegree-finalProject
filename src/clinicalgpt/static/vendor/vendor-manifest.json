@@ -25,75 +25,43 @@
   },
   {
     "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
+    "version": "7.3.1",
     "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/css/all.min.css",
+    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.3.1.tgz#package/css/all.min.css",
     "path": "vendor/fontawesome/css/all.min.css",
-    "sha384": "sha384-nRgPTkuX86pH8yjPJUAFuASXQSSl2/bBUiNV47vSYpKFxHJhbcrGnmlYpYJMeD7a"
+    "sha384": "sha384-qrALq7+6jBOZIQsNnT6xGkMDru64qD6uTlDra39xrt2SoXl4pO3FX6Roz/RpR/BS"
   },
   {
     "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
+    "version": "7.3.1",
     "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-brands-400.ttf",
-    "path": "vendor/fontawesome/webfonts/fa-brands-400.ttf",
-    "sha384": "sha384-sVbZUNVZWPj8bqWYhryjUx8yliiq0NTMCDoGRhWBdl9049SfaNwMH4zKcYUCHYsC"
-  },
-  {
-    "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
-    "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-brands-400.woff2",
+    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.3.1.tgz#package/webfonts/fa-brands-400.woff2",
     "path": "vendor/fontawesome/webfonts/fa-brands-400.woff2",
-    "sha384": "sha384-5bQWftm2RhZySCFP7cLHM9Q0J7z6ky5sbicvUH56HGBRUDIGyAj52Py3qqJcISlb"
+    "sha384": "sha384-QSzlW1NKpLQ4F3Vyt5v6/78tJC+q3tbKZBx6mmL4357XJJMQwKo3s0VxJ0Fp8l78"
   },
   {
     "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
+    "version": "7.3.1",
     "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-regular-400.ttf",
-    "path": "vendor/fontawesome/webfonts/fa-regular-400.ttf",
-    "sha384": "sha384-k2+OiOWuJnJ+ykFVRnXlmenTtZk09Iyc9bQxTdLsGHVb5z94VFyPDZcc8KoTfhTQ"
-  },
-  {
-    "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
-    "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-regular-400.woff2",
+    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.3.1.tgz#package/webfonts/fa-regular-400.woff2",
     "path": "vendor/fontawesome/webfonts/fa-regular-400.woff2",
-    "sha384": "sha384-Z05gtC6+ONF8+7LTo5Vz1F6CZZS7YFou0LyBMChIU/hvIv6nbDo9UpXr8qKbFUPq"
+    "sha384": "sha384-78Wu/Ea/cmf/TbrN4bDVNmemhBWOSesv4mzA40dUVsj9Hb5E2CTaukY/7qGGVmBg"
   },
   {
     "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
+    "version": "7.3.1",
     "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-solid-900.ttf",
-    "path": "vendor/fontawesome/webfonts/fa-solid-900.ttf",
-    "sha384": "sha384-BgBSLF2YWxewkUxcUBiIIkLEfhga95l3wB6uwJJTqOK9KrccAVTfGj2+U8ZI6KpY"
-  },
-  {
-    "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
-    "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-solid-900.woff2",
+    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.3.1.tgz#package/webfonts/fa-solid-900.woff2",
     "path": "vendor/fontawesome/webfonts/fa-solid-900.woff2",
-    "sha384": "sha384-77y8nNGW9eYPJKjLxoeFrOIkHDBkRk9yWR1JHddn++xVgG4hAQIyuDbKcPV/Cjh5"
+    "sha384": "sha384-TeBDWCQ2a4tojAZRcJzXsEgFI2EzW27W0GYt9HIpqXdUiPIauuYxz9RpAgJM1x9+"
   },
   {
     "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
+    "version": "7.3.1",
     "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-v4compatibility.ttf",
-    "path": "vendor/fontawesome/webfonts/fa-v4compatibility.ttf",
-    "sha384": "sha384-4QZPVj3VMwLrdBjvahsaEjW6vK17Fiq8Kr0f923UmlvNhw5mTPgv4RZ7/M4B9b1O"
-  },
-  {
-    "package": "@fortawesome/fontawesome-free",
-    "version": "6.7.2",
-    "license": "CC-BY-4.0 AND OFL-1.1 AND MIT",
-    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-6.7.2.tgz#package/webfonts/fa-v4compatibility.woff2",
+    "source_url": "https://registry.npmjs.org/@fortawesome/fontawesome-free/-/fontawesome-free-7.3.1.tgz#package/webfonts/fa-v4compatibility.woff2",
     "path": "vendor/fontawesome/webfonts/fa-v4compatibility.woff2",
-    "sha384": "sha384-Uy/KccGyZLu1jwi6YCDR9/POuHg5TwhzCxLClb5wnGswbKJAibUvdHlrv0ixldrp"
+    "sha384": "sha384-8KTmqdoloZhvcK32d80Lp8nxp3p7P6hdL/QoVw5cbuiay6wfLwRGcPwp6tdkAaBu"
   },
   {
     "package": "marked",

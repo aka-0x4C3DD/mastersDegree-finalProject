@@ -864,6 +864,36 @@
         body.appendChild(row);
     }
 
+    function renderCapabilityWarningsInto(container, warnings) {
+        if (!container || !Array.isArray(warnings)) {
+            return;
+        }
+        const cleaned = warnings
+            .filter((item) => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim());
+        if (cleaned.length === 0) {
+            return;
+        }
+        const box = document.createElement('div');
+        box.className = 'capability-warning-box';
+        box.setAttribute('role', 'note');
+
+        const title = document.createElement('div');
+        title.className = 'fw-semibold';
+        title.appendChild(createIcon('fas fa-info-circle me-1'));
+        title.appendChild(document.createTextNode('Optional Capability Notices'));
+        box.appendChild(title);
+
+        const list = document.createElement('ul');
+        cleaned.forEach((msg) => {
+            const li = document.createElement('li');
+            li.textContent = msg;
+            list.appendChild(li);
+        });
+        box.appendChild(list);
+        container.appendChild(box);
+    }
+
     function scrollToBottom() {
         els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
     }
@@ -1039,6 +1069,7 @@
         let citations = [];
         let unverifiedCitationIds = [];
         let medicalTerms = [];
+        let capabilityWarnings = [];
         let safety = null;
         let streamError = null;
         let aborted = false;
@@ -1078,6 +1109,9 @@
                             if (typeof data.persisted === 'boolean') {
                                 state.currentConversationPersisted = data.persisted;
                             }
+                            if (Array.isArray(data.capability_warnings)) {
+                                capabilityWarnings = data.capability_warnings;
+                            }
                             metaLine.classList.remove('d-none');
                             renderMetaLine(metaLine, meta);
                         } else if (eventName === 'delta') {
@@ -1111,6 +1145,9 @@
                             if (Array.isArray(data.medical_terms)) {
                                 medicalTerms = data.medical_terms;
                             }
+                            if (Array.isArray(data.capability_warnings)) {
+                                capabilityWarnings = data.capability_warnings;
+                            }
                             if (typeof data.persisted === 'boolean') {
                                 meta.persisted = data.persisted;
                                 state.currentConversationPersisted = data.persisted;
@@ -1143,6 +1180,7 @@
                 citations = Array.isArray(data.citations) ? data.citations : [];
                 unverifiedCitationIds = Array.isArray(data.unverified_citation_ids) ? data.unverified_citation_ids : [];
                 medicalTerms = Array.isArray(data.medical_terms) ? data.medical_terms : [];
+                capabilityWarnings = Array.isArray(data.capability_warnings) ? data.capability_warnings : [];
                 safety = data.safety || null;
             }
         } catch (err) {
@@ -1195,12 +1233,19 @@
         if (medicalTerms.length > 0) {
             highlightTermsWithTreeWalker(markdownEl, medicalTerms);
             renderTermsSummary(aiBody, medicalTerms);
-        } else if (answerText && !aborted) {
+        } else if (
+            answerText
+            && !aborted
+            && capabilityWarnings.length === 0
+            && !(safety && safety.is_emergency_red_flag)
+        ) {
             const detected = await fetchAndHighlightTerms(markdownEl, answerText);
             if (detected.length > 0) {
                 renderTermsSummary(aiBody, detected);
             }
         }
+
+        renderCapabilityWarningsInto(aiBody, capabilityWarnings);
 
         if (answerText) {
             state.messages.push({ role: 'assistant', content: answerText, created_at: new Date().toISOString() });
@@ -1307,7 +1352,7 @@
         });
         card.appendChild(grid);
 
-        if (ocrUsed || ocrWarnings.length > 0 || hasNumericTables) {
+        if (ocrUsed || hasNumericTables) {
             const warnBox = document.createElement('div');
             warnBox.className = 'ocr-warning-box';
             const title = document.createElement('div');
@@ -1334,6 +1379,8 @@
                 warnBox.appendChild(list);
             }
             card.appendChild(warnBox);
+        } else if (ocrWarnings.length > 0) {
+            renderCapabilityWarningsInto(card, ocrWarnings);
         }
 
         if (data && data.summary) {
