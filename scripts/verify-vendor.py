@@ -19,9 +19,11 @@ VENDOR_ROOT = STATIC_ROOT / "vendor"
 MANIFEST_PATH = VENDOR_ROOT / "vendor-manifest.json"
 LEGACY_STATIC_ROOT = REPO_ROOT / "server" / "static"
 
-EXTERNAL_URL_RE = re.compile(r"(?:https?://|(?:src|href)\s*=\s*['\"]//|url\(\s*['\"]?//)", re.I)
-SET_STYLE_ATTR_RE = re.compile(r"setAttribute\(\s*['\"]style['\"]", re.I)
-STORAGE_REF_RE = re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b", re.I)
+EXTERNAL_URL_RE = re.compile(
+    r"(?:https?://|(?:src|href)\s*=\s*['\"]//|url\(\s*['\"]?//)", re.IGNORECASE
+)
+SET_STYLE_ATTR_RE = re.compile(r"setAttribute\(\s*['\"]style['\"]", re.IGNORECASE)
+STORAGE_REF_RE = re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b", re.IGNORECASE)
 DANGEROUS_SINK_RE = re.compile(
     r"\beval\s*\(|\bnew\s+Function\s*\(|\b(?:outerHTML|insertAdjacentHTML|document\.write)\b"
 )

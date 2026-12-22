@@ -29,7 +29,7 @@ def _split_segments(text: str) -> list[str]:
             segments.append(para)
         else:
             sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", para) if s.strip()]
-            segments.extend(sentences if sentences else [para])
+            segments.extend(sentences or [para])
     return segments
 
 

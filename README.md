@@ -354,7 +354,7 @@ Run the same offline verification suite enforced in CI (100% statement and branc
 uv sync --frozen --extra dev --extra browser
 uv run --no-sync ruff format --check src tests scripts
 uv run --no-sync ruff check src tests scripts
-uv run --no-sync mypy src
+uv run --no-sync mypy --strict src scripts tests
 uv run --no-sync --env-file .env.example clinicalgpt doctor --no-check-endpoints
 uv run --no-sync pytest -m "not live" --cov=clinicalgpt --cov-branch --cov-report=term-missing --cov-fail-under=100
 uv run --no-sync python scripts/verify-vendor.py

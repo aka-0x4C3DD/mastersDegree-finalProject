@@ -96,9 +96,16 @@ class ChatStore(Protocol):
 class InMemorySessionStore:
     """Default ephemeral session store (zero disk persistence)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_sessions: int = 4096) -> None:
         self._sessions: dict[str, SessionRecord] = {}
+        self._max_sessions = max(1, max_sessions)
         self._lock = threading.Lock()
+
+    def _purge_expired_locked(self, now: float) -> int:
+        expired = [sid for sid, rec in self._sessions.items() if rec.is_expired(now=now)]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+        return len(expired)
 
     def create(
         self,
@@ -123,6 +130,10 @@ class InMemorySessionStore:
             persistence_opt_in=persistence_opt_in,
         )
         with self._lock:
+            if len(self._sessions) >= self._max_sessions:
+                self._purge_expired_locked(now)
+                if len(self._sessions) >= self._max_sessions:
+                    self._sessions.pop(next(iter(self._sessions)))
             self._sessions[record.session_id] = record
         return record
 
@@ -158,10 +169,7 @@ class InMemorySessionStore:
     def purge_expired(self) -> int:
         now = time.time()
         with self._lock:
-            expired = [sid for sid, rec in self._sessions.items() if rec.is_expired(now=now)]
-            for sid in expired:
-                self._sessions.pop(sid, None)
-            return len(expired)
+            return self._purge_expired_locked(now)
 
 
 class EphemeralChatStore:
@@ -231,6 +239,7 @@ def _open_secure_sqlite(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=FULL")
     conn.execute("PRAGMA secure_delete=ON")
     for sidecar in (Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):

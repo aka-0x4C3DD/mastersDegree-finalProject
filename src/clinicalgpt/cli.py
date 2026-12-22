@@ -149,10 +149,7 @@ def _find_project_cache_targets(root: Path) -> list[Path]:
         ".clinicalgpt_tmp",
     )
     resolved_root = root.resolve()
-    targets: list[Path] = []
-    for item in resolved_root.iterdir():
-        if item.name in candidate_names:
-            targets.append(item)
+    targets = [item for item in resolved_root.iterdir() if item.name in candidate_names]
     return sorted(targets)
 
 
@@ -162,7 +159,7 @@ def clean(
         bool,
         typer.Option("--dry-run/--no-dry-run", help="List project-local paths without deleting."),
     ] = True,
-    root: Annotated[Path, typer.Option(help="Project root directory.")] = Path("."),
+    root: Annotated[Path, typer.Option(help="Project root directory.")] = Path(),
 ) -> None:
     """Clean ONLY project-local caches and temp folders (never global HF cache)."""
     targets = _find_project_cache_targets(root)

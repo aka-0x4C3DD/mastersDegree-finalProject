@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import io
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from importlib.machinery import ModuleSpec
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -105,7 +107,11 @@ def test_optional_dependencies_and_cuda_policy(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_untrusted_entries_are_rechecked_after_copy(models: dict[str, ModelEntry]) -> None:
-    for update, reason in [({"safetensors": False}, "pickle"), ({"revision": "main"}, "unpinned")]:
+    updates: list[tuple[dict[str, Any], str]] = [
+        ({"safetensors": False}, "pickle"),
+        ({"revision": "main"}, "unpinned"),
+    ]
+    for update, reason in updates:
         with pytest.raises(ValueError, match=reason):
             validate_model_entry(models["llm"].model_copy(update=update))
     with pytest.raises(
@@ -274,15 +280,15 @@ async def test_runtime_failures_are_sanitized_and_readiness_errors_preserved(
     error = ProviderNotReadyError("offline") if not_ready else RuntimeError("private details")
     runtime.loader.side_effect = error
     llm = LocalTransformersLLMProvider(entry=models["llm"])
-    calls = [
-        (llm.generate, [ChatMessage(role="user", content="hello")]),
-        (LocalEmbeddingProvider(entry=models["embedding"]).embed, ["sample"]),
-        (LocalRerankerProvider(entry=models["reranker"]).rerank, "q", ["doc"]),
-        (LocalMedicalVisionProvider(entry=models["vision"]).classify_modality, b"png"),
-        (LocalDocumentOCRProvider(entry=models["ocr"]).ocr_image, b"png"),
-        (LocalBioNERProvider(entries=[models["ner_disease"]]).extract_entities, "test"),
+    calls: list[tuple[Callable[..., Awaitable[Any]], tuple[Any, ...]]] = [
+        (llm.generate, ([ChatMessage(role="user", content="hello")],)),
+        (LocalEmbeddingProvider(entry=models["embedding"]).embed, (["sample"],)),
+        (LocalRerankerProvider(entry=models["reranker"]).rerank, ("q", ["doc"])),
+        (LocalMedicalVisionProvider(entry=models["vision"]).classify_modality, (b"png",)),
+        (LocalDocumentOCRProvider(entry=models["ocr"]).ocr_image, (b"png",)),
+        (LocalBioNERProvider(entries=[models["ner_disease"]]).extract_entities, ("test",)),
     ]
-    for method, *args in calls:
+    for method, args in calls:
         with pytest.raises(ProviderNotReadyError) as caught:
             await method(*args)
         assert "private details" not in str(caught.value)

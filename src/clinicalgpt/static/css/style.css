@@ -139,10 +139,14 @@ body {
     font-size: 0.88rem;
 }
 
-.history-item:hover,
+.history-item:hover {
+    background-color: var(--primary-soft);
+}
+
 .history-item:focus-visible {
     background-color: var(--primary-soft);
-    outline: none;
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
 }
 
 .history-item.active {
@@ -507,11 +511,16 @@ body {
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.sample-query:hover,
+.sample-query:hover {
+    background-color: var(--primary-soft);
+    border-color: var(--primary-color);
+}
+
 .sample-query:focus-visible {
     background-color: var(--primary-soft);
     border-color: var(--primary-color);
-    outline: none;
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
 }
 
 /* Grounded citations */
@@ -734,6 +743,22 @@ mark.medical-term.term-symptom {
     margin-bottom: 8px;
 }
 
+.form-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 0;
+}
+
+.form-switch .form-check-input {
+    width: 2.75rem;
+    height: 1.5rem;
+    margin-left: 0;
+    margin-top: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
 .search-privacy-note {
     font-size: 0.78rem;
 }
@@ -913,11 +938,12 @@ mark.medical-term.term-symptom {
 
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
-    .sidebar,
-    .history-item,
-    .sample-query,
-    .typing-indicator span {
-        transition: none;
-        animation: none;
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

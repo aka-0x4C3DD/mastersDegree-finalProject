@@ -44,8 +44,8 @@ def _row_to_passage(row: dict[str, Any]) -> RetrievedPassage:
         content=str(row["content"]),
         source_type=SourceType(str(row["source_type"])),
         url=parse_source_url(str(row.get("url", "") or "")),
-        pmid=raw_pmid if raw_pmid else None,
-        doi=raw_doi if raw_doi else None,
+        pmid=raw_pmid or None,
+        doi=raw_doi or None,
         score=score,
         published_year=raw_year if 1800 <= raw_year <= 2100 else None,
     )

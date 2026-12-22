@@ -26,13 +26,11 @@ def _check_depth(value: object, max_depth: int) -> None:
         if depth > max_depth:
             raise ParseError(f"JSON nesting exceeds maximum depth of {max_depth}")
         if isinstance(current, dict):
-            for child in current.values():
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
+            stack.extend(
+                (child, depth + 1) for child in current.values() if isinstance(child, (dict, list))
+            )
         elif isinstance(current, list):
-            for child in current:
-                if isinstance(child, (dict, list)):
-                    stack.append((child, depth + 1))
+            stack.extend((child, depth + 1) for child in current if isinstance(child, (dict, list)))
 
 
 def parse_json_bytes(

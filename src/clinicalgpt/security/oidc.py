@@ -100,6 +100,7 @@ class OIDCClient:
         transport: httpx.AsyncBaseTransport | None = None,
         jwks_cache_ttl_s: float = 3600.0,
         pending_ttl_s: float = 300.0,
+        max_pending: int = 4096,
         pin_resolved_ip: bool = True,
     ) -> None:
         self._config = config
@@ -121,6 +122,7 @@ class OIDCClient:
         )
         self._jwks_cache_ttl_s = jwks_cache_ttl_s
         self._pending_ttl_s = pending_ttl_s
+        self._max_pending = max(1, max_pending)
         self._discovery: OIDCDiscovery | None = None
         self._discovery_expires_at: float = 0.0
         self._key_set: jwk.KeySet | None = None
@@ -215,6 +217,8 @@ class OIDCClient:
         )
         with self._lock:
             self._prune_pending_locked(now)
+            if len(self._pending) >= self._max_pending:
+                self._pending.pop(next(iter(self._pending)))
             self._pending[state] = pending
 
         params = {
@@ -270,10 +274,17 @@ class OIDCClient:
 
         self._validate_endpoint_host(discovery.token_endpoint)
         try:
+            _, target_url, pin_headers, extensions = await self._egress.prepare_target(
+                discovery.token_endpoint
+            )
+        except EgressError as exc:
+            raise OIDCError("Token endpoint blocked by egress policy") from exc
+        try:
             resp = await self._token_client.post(
-                discovery.token_endpoint,
+                target_url,
                 data=form_data,
-                headers={"Accept": "application/json"},
+                headers={**pin_headers, "Accept": "application/json"},
+                extensions=extensions,
             )
         except httpx.HTTPError as exc:
             raise OIDCError(f"Token endpoint request failed: {type(exc).__name__}") from exc

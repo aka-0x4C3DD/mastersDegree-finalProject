@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 import pytest
 
@@ -162,7 +164,7 @@ async def test_pinned_redirect_and_rate_limit_do_not_repeat_query(
     ip = "2606:4700:4700::1111"
     address = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, 443, 0, 0))
 
-    def resolve(host: str, port: int, **kwargs: object) -> list:
+    def resolve(host: str, port: int, **kwargs: object) -> list[Any]:
         assert (host, port) == ("www.ebi.ac.uk", 443)
         return [address, address, (0, 0, 0, "", ())]
 

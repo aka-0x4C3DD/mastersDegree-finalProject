@@ -16,6 +16,7 @@ from clinicalgpt.schemas.chat import ChatMessage
 from clinicalgpt.security.crypto import EncryptedEnvelope, EnvelopeCipher, KeyringError
 from clinicalgpt.security.stores import (
     EphemeralChatStore,
+    InMemorySessionStore,
     SQLiteEncryptedChatStore,
     SQLiteEncryptedSessionStore,
 )
@@ -250,7 +251,8 @@ def test_session_stores_expiry_and_user_scoped_revocation(tmp_path: Path, encryp
         create("alice", 300)
         bob = create("bob", 300)
         assert store.update_persistence_opt_in(alice, True)
-        assert store.get(alice).persistence_opt_in
+        alice_rec = store.get(alice)
+        assert alice_rec is not None and alice_rec.persistence_opt_in
         assert store.purge_expired() == 1
         assert store.delete_all_for_user("alice") == 2
         assert store.get(alice) is None and store.get(bob) is not None
@@ -294,4 +296,21 @@ def test_user_scoped_key_rotation_on_platform_without_nofollow(
     only_new = EnvelopeCipher(active_key_id="after", keyring={"after": keys["after"]})
     with SQLiteEncryptedChatStore(db, only_new) as store:
         for user in ("a", "b"):
-            assert store.get_conversation(user, "shared").messages[0].content == user
+            conv = store.get_conversation(user, "shared")
+            assert conv is not None and conv.messages[0].content == user
+
+
+def test_in_memory_session_store_bounds_capacity_and_prunes_expired() -> None:
+    store = InMemorySessionStore(max_sessions=2)
+    expired = store.create(user_id="exp", roles=frozenset({Role.READER}), ttl_seconds=0)
+    first = store.create(user_id="u1", roles=frozenset({Role.READER}), ttl_seconds=300)
+    # Expired entry is purged to make room without evicting live session.
+    second = store.create(user_id="u2", roles=frozenset({Role.READER}), ttl_seconds=300)
+    assert store.get(expired.session_id) is None
+    assert store.get(first.session_id) is not None
+    assert store.get(second.session_id) is not None
+    # When all slots hold live sessions, the oldest live session is evicted.
+    third = store.create(user_id="u3", roles=frozenset({Role.READER}), ttl_seconds=300)
+    assert store.get(first.session_id) is None
+    assert store.get(second.session_id) is not None
+    assert store.get(third.session_id) is not None

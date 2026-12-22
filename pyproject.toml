@@ -81,7 +81,7 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S", "SIM", "ASYNC", "RUF"]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "ASYNC", "RUF", "FURB", "PERF", "PIE"]
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -106,11 +106,7 @@ module = [
     "pypdfium2.*",
     "joserfc.*",
     "docling.*",
-    "openmed.*",
     "transformers.*",
-    "accelerate.*",
-    "sentence_transformers.*",
-    "safetensors.*",
     "torch.*",
 ]
 ignore_missing_imports = true

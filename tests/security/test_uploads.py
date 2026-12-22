@@ -11,6 +11,7 @@ import zipfile
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -20,6 +21,7 @@ from PIL import Image
 from clinicalgpt.config.settings import UploadConfig
 from clinicalgpt.security.uploads import (
     UploadValidationError,
+    _validate_office_zip,
     private_temp_dir,
     sanitize_filename,
     validate_upload,
@@ -224,7 +226,7 @@ def test_write_failure_closes_file_and_preserves_original_error(
     descriptors = []
     original_fdopen = os.fdopen
 
-    def capture(fd: int, mode: str):
+    def capture(fd: int, mode: str) -> Any:
         descriptors.append(fd)
         return original_fdopen(fd, mode)
 
@@ -254,3 +256,19 @@ def test_cleanup_failure_is_logged_without_path(tmp_path: Path) -> None:
     ):
         pass
     log.assert_called_once_with("temp_dir_cleanup_failed", extra={"error_type": "OSError"})
+
+
+def test_office_zip_rejects_excess_entries_and_zipslip_paths() -> None:
+    many_buf = io.BytesIO()
+    with zipfile.ZipFile(many_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "<w:document/>")
+    with pytest.raises(UploadValidationError, match="entry count"):
+        _validate_office_zip(many_buf.getvalue(), ".docx", 1024 * 1024, max_entries=1)
+
+    slip_buf = io.BytesIO()
+    with zipfile.ZipFile(slip_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/../evil.xml", "<evil/>")
+    with pytest.raises(UploadValidationError, match="unsafe member path"):
+        _validate_office_zip(slip_buf.getvalue(), ".docx", 1024 * 1024)

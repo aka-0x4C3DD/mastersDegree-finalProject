@@ -15,7 +15,7 @@ class VectorRecord:
     """Embedded passage stored in LanceDB or in-memory vector store."""
 
     passage: RetrievedPassage
-    vector: list[float]
+    vector: Sequence[float]
 
 
 @runtime_checkable

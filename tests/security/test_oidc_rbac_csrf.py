@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
@@ -234,7 +235,7 @@ async def test_oidc_rejects_state_nonce_expired_and_audience_mismatch() -> None:
 
 def _build_test_oidc_app() -> tuple[FastAPI, InMemorySessionStore]:
     settings = Settings(
-        _env_file=None,  # type: ignore[call-arg]
+        _env_file=None,
         auth_mode=AuthMode.OIDC,
         oidc=OIDCConfig(
             issuer_url=ISSUER,
@@ -508,7 +509,7 @@ async def test_issuer_validation_and_expired_pending_authorization() -> None:
             client.consume_pending_state(pending.state)
 
 
-async def test_oidc_discovery_and_key_refresh_fail_closed() -> None:
+async def test_oidc_discovery_and_key_refresh_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     key, jwks_doc = _make_rsa_key_and_jwks()
     config = OIDCConfig(issuer_url=ISSUER, client_id=CLIENT_ID, redirect_uri=REDIRECT_URI)
     transport = _mock_idp_transport(key, jwks_doc, captured={}, roles=[])
@@ -518,8 +519,10 @@ async def test_oidc_discovery_and_key_refresh_fail_closed() -> None:
         assert await client.fetch_jwks() is keys
         with pytest.raises(OIDCError, match="signature"):
             await client.verify_id_token("invalid", expected_nonce="nonce")
-        client._egress.get_bytes = AsyncMock(
-            side_effect=[b"{}", b"malformed", b"[]", b'{"issuer":"other"}']
+        monkeypatch.setattr(
+            client._egress,
+            "get_bytes",
+            AsyncMock(side_effect=[b"{}", b"malformed", b"[]", b'{"issuer":"other"}']),
         )
         with pytest.raises(OIDCError, match="JWKS"):
             await client.fetch_jwks(force_refresh=True)
@@ -530,7 +533,7 @@ async def test_oidc_discovery_and_key_refresh_fail_closed() -> None:
 
 @pytest.mark.parametrize("secret", ["", "synthetic"])
 async def test_token_exchange_rejects_malformed_responses(secret: str) -> None:
-    responses = iter(
+    responses: Iterator[httpx.Response | Exception] = iter(
         [
             httpx.ConnectTimeout("timeout"),
             httpx.Response(503),
@@ -566,3 +569,24 @@ async def test_token_exchange_rejects_malformed_responses(secret: str) -> None:
         for reason in ["request failed", "503", "302", "invalid JSON", "missing id_token"]:
             with pytest.raises(OIDCError, match=reason):
                 await client.exchange_code(code="test", code_verifier="test")
+
+
+async def test_oidc_bounds_pending_states_and_blocks_token_dns_rebinding() -> None:
+    key, jwks_doc = _make_rsa_key_and_jwks()
+    config = OIDCConfig(issuer_url=ISSUER, client_id=CLIENT_ID, redirect_uri=REDIRECT_URI)
+    transport = _mock_idp_transport(key, jwks_doc, captured={}, roles=[])
+    async with OIDCClient(
+        config, transport=transport, max_pending=2, pin_resolved_ip=False
+    ) as client:
+        client._egress._resolver = lambda host, port: ["93.184.216.34"]
+        _, first = await client.begin_authorization()
+        _, second = await client.begin_authorization()
+        _, third = await client.begin_authorization()
+        with pytest.raises(OIDCError, match="expired"):
+            client.consume_pending_state(first.state)
+        assert client.consume_pending_state(second.state).state == second.state
+        assert client.consume_pending_state(third.state).state == third.state
+        # Simulate DNS rebinding between discovery and token exchange.
+        client._egress._resolver = lambda host, port: ["169.254.169.254"]
+        with pytest.raises(OIDCError, match="blocked by egress policy"):
+            await client.exchange_code(code="code", code_verifier="verifier")

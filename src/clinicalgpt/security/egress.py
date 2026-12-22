@@ -45,9 +45,8 @@ def _is_forbidden_ip(ip_str: str) -> bool:
             return _is_forbidden_ip(str(addr.ipv4_mapped))
         if addr in _IPV6_ULA or addr in _IPV6_LINK_LOCAL or addr in _IPV6_DOCS:
             return True
-    else:
-        if addr in _CGNAT_NETWORK or addr in _IPV4_ZERO_NETWORK or addr in _IPV4_BENCHMARK:
-            return True
+    elif addr in _CGNAT_NETWORK or addr in _IPV4_ZERO_NETWORK or addr in _IPV4_BENCHMARK:
+        return True
 
     return (
         addr.is_private
@@ -243,6 +242,33 @@ class SafeEgressClient:
         netloc = host_literal if port in (80, 443) else f"{host_literal}:{port}"
         return urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
 
+    async def prepare_target(
+        self,
+        url: str,
+    ) -> tuple[str, str, dict[str, str], dict[str, object]]:
+        """Validate URL, resolve and verify DNS IPs, and return target request metadata."""
+        hostname, port, scheme = validate_egress_url(
+            url,
+            allowed_hosts=self._allowed_hosts,
+            allow_insecure_loopback_http=self._allow_insecure_loopback_http,
+        )
+        self._check_circuit(hostname)
+        allowed, retry_after = self._rate_limiter.allow(hostname)
+        if not allowed:
+            raise EgressError(
+                f"Rate limit exceeded for host {hostname!r} (retry in {retry_after:.1f}s)"
+            )
+        resolved_ip = await self._resolve_and_verify(hostname, port, scheme)
+        target_url = url
+        req_headers = {"User-Agent": self._user_agent}
+        extensions: dict[str, object] = {}
+        if self._pin_resolved_ip:
+            target_url = self._build_pinned_url(url, resolved_ip, port)
+            req_headers["Host"] = hostname
+            if scheme == "https":
+                extensions["sni_hostname"] = hostname
+        return hostname, target_url, req_headers, extensions
+
     async def request_bytes(
         self,
         method: str,
@@ -257,31 +283,9 @@ class SafeEgressClient:
         current_params = params
 
         for hop in range(max_redirects + 1):
-            hostname, port, scheme = validate_egress_url(
-                current_url,
-                allowed_hosts=self._allowed_hosts,
-                allow_insecure_loopback_http=self._allow_insecure_loopback_http,
-            )
-            self._check_circuit(hostname)
-
-            allowed, retry_after = self._rate_limiter.allow(hostname)
-            if not allowed:
-                raise EgressError(
-                    f"Rate limit exceeded for host {hostname!r} (retry in {retry_after:.1f}s)"
-                )
-
-            resolved_ip = await self._resolve_and_verify(hostname, port, scheme)
-            target_url = current_url
-            req_headers = {"User-Agent": self._user_agent}
+            hostname, target_url, req_headers, extensions = await self.prepare_target(current_url)
             if headers:
                 req_headers.update(headers)
-            extensions: dict[str, object] = {}
-
-            if self._pin_resolved_ip:
-                target_url = self._build_pinned_url(current_url, resolved_ip, port)
-                req_headers["Host"] = hostname
-                if scheme == "https":
-                    extensions["sni_hostname"] = hostname
 
             try:
                 async with self._client.stream(

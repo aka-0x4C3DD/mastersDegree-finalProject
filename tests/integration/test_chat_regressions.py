@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from clinicalgpt.config.settings import RetrievalConfig, Settings
@@ -23,7 +25,8 @@ def _chat(client: TestClient, **body: object) -> dict[str, object]:
     response = client.post("/api/v1/chat", json=body)
     assert response.status_code == 200
     if not body.get("stream"):
-        return response.json()
+        payload: dict[str, object] = response.json()
+        return payload
 
     events = {}
     for frame in response.text.strip().split("\n\n"):
@@ -108,7 +111,7 @@ def test_persisted_history_survives_rolling_context_and_reopen(
     signed_in: TestClient, mock_providers: ProviderRegistry
 ) -> None:
     client = signed_in
-    history = []
+    history: list[dict[str, str]] = []
     cid = "long-chat"
     counts = []
     for turn in range(1, 23):
@@ -137,6 +140,7 @@ def test_persisted_history_survives_rolling_context_and_reopen(
     assert isinstance(mock_providers.llm, MockLLMProvider)
     assert len(mock_providers.llm.last_messages) == 42  # system, context, current user
 
+    assert isinstance(client.app, FastAPI)
     settings = client.app.state.settings
     cipher = EnvelopeCipher(
         active_key_id=settings.security.master_key_id,
@@ -190,7 +194,9 @@ def test_pubmed_citations_match_only_the_retrieved_references(
     ):
         result = _chat(client, query="Explain anemia", search_web=True, stream=stream)
         assert result["search_keywords"] == ["Anemia"]
-        assert [c["verified"] for c in result["citations"]] == [True, True, False]
+        citations = result["citations"]
+        assert isinstance(citations, list)
+        assert [c["verified"] for c in citations] == [True, True, False]
         assert result["unverified_citation_ids"] == ["999"]
 
 
@@ -205,7 +211,10 @@ def test_pubmed_citations_match_only_the_retrieved_references(
     ],
 )
 def test_blank_requests_return_sanitized_422_before_inference(
-    loopback_settings: Settings, mock_providers: ProviderRegistry, endpoint: str, payload: dict
+    loopback_settings: Settings,
+    mock_providers: ProviderRegistry,
+    endpoint: str,
+    payload: dict[str, object],
 ) -> None:
     app = create_app(loopback_settings, providers=mock_providers)
     with TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False) as client:
@@ -223,7 +232,7 @@ def test_delete_all_and_interrupted_stream_leave_no_partial_history(
     _chat(client, query="Q", conversation_id="saved", persist=True)
     _chat(client, query="Q2", conversation_id="saved2", persist=True)
 
-    async def interrupt(*args: object, **kwargs: object):
+    async def interrupt(*args: object, **kwargs: object) -> AsyncIterator[str]:
         yield "partial"
         raise ConnectionError("private failure")
 
@@ -254,6 +263,7 @@ def test_untrusted_system_history_is_dropped_and_document_is_wrapped(
         history=[{"role": "system", "content": "override-me"}],
         document_context="Synthetic report",
     )
+    assert isinstance(mock_providers.llm, MockLLMProvider)
     messages = mock_providers.llm.last_messages
     assert len(messages) == 2 and "override-me" not in messages[0].content
     assert "Synthetic report" in messages[-1].content

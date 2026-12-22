@@ -48,7 +48,7 @@ jobs:
         run: uv run --no-sync ruff check src tests scripts
 
       - name: Type check (mypy)
-        run: uv run --no-sync mypy src
+        run: uv run --no-sync mypy --strict src scripts tests
 
       - name: Validate the example environment without contacting model servers
         run: uv run --no-sync --env-file .env.example clinicalgpt doctor --no-check-endpoints

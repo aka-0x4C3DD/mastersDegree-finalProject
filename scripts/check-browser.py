@@ -25,7 +25,9 @@ async def send(page: Page, query: str) -> dict[str, Any]:
         await page.locator("#send-message-btn").click()
     response = await sent.value
     assert response.ok and "text/event-stream" in response.headers["content-type"]
-    body = response.request.post_data_json
+    raw_body = response.request.post_data_json
+    assert isinstance(raw_body, dict)
+    body: dict[str, Any] = raw_body
     assert body["search_web"] is False and body["persist"] is False and body["stream"] is True
     stream = await response.text()
     assert "event: delta" in stream and "event: done" in stream and "event: error" not in stream
@@ -65,6 +67,28 @@ async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | No
     await expect(page.locator("#status-message")).to_have_text("Ready")
     await expect(page.locator("#web-search-check")).not_to_be_checked()
     await expect(page.locator("#runtime-info")).to_contain_text("local_openai" if live else "mock")
+    a11y_issues = await page.evaluate("""() => {
+        const out = [];
+        for (const el of document.querySelectorAll('button, a, input, textarea, select')) {
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+            if (Number(cs.opacity) === 0) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) continue;
+            if (rect.width < 24 || rect.height < 24) {
+                const w = Math.round(rect.width), h = Math.round(rect.height);
+                out.push({type: 'target-size', id: el.id, w, h});
+            }
+            const aria = el.getAttribute('aria-label') || el.innerText;
+            const name = (aria || el.getAttribute('title') || '').trim();
+            const lbl = el.id ? document.querySelector(`label[for="${el.id}"]`) : null;
+            if (!name && !lbl) {
+                out.push({type: 'missing-name', id: el.id});
+            }
+        }
+        return out;
+    }""")
+    assert not a11y_issues, a11y_issues
     if screenshot:
         await page.evaluate("document.fonts.ready")
         await page.screenshot(path=screenshot, animations="disabled")

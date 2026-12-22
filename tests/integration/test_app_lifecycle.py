@@ -2,11 +2,14 @@
 """Exercise the assembled API, including degraded and interrupted requests."""
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
+import clinicalgpt.main as main_mod
 from clinicalgpt.config import Settings
 from clinicalgpt.main import _build_retrieval_service, create_app
 from clinicalgpt.providers.mocks import MockBioNERProvider
@@ -78,7 +81,9 @@ async def test_local_retrieval_without_outbound_connections(
     assert await retrieval.retrieve(RetrievalQuery(keywords=["example"])) == []
 
 
-def test_logout_is_safe_when_session_expires_during_request(oidc_env: tuple) -> None:
+def test_logout_is_safe_when_session_expires_during_request(
+    oidc_env: tuple[TestClient, Any, Any, str, str],
+) -> None:
     client, sessions, _, sid, _ = oidc_env
     session = sessions.get(sid)
     client.cookies.set("clinicalgpt_session", sid)
@@ -88,3 +93,12 @@ def test_logout_is_safe_when_session_expires_during_request(oidc_env: tuple) -> 
         response = client.post("/api/v1/auth/logout?wipe_history=true", headers=headers)
     assert response.status_code == 200 and response.json()["wiped_conversations"] == 0
     assert "Max-Age=0" in response.headers["set-cookie"]
+
+
+def test_lazy_default_app_attribute(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main_mod, "_default_app", None)
+    first = main_mod.app
+    second = main_mod.app
+    assert first is second
+    with pytest.raises(AttributeError):
+        _ = main_mod.nonexistent_attr

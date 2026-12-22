@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
 from clinicalgpt.config.settings import UploadConfig
@@ -90,8 +92,6 @@ async def test_chat_service_search_web_default_false_and_emergency_short_circuit
 async def test_minimal_providers_handle_blank_ocr_and_blank_entities(
     sample_png_bytes: bytes,
 ) -> None:
-    from unittest.mock import AsyncMock
-
     from clinicalgpt.providers.base import OCRPageResult
 
     term_service = TermService(MockBioNERProvider())
@@ -105,11 +105,13 @@ async def test_minimal_providers_handle_blank_ocr_and_blank_entities(
         ]
     ) == [entity.model_copy(update={"label": "DRUG"})]
     provider = MockDocumentOCRProvider()
-    provider.ocr_image = AsyncMock(
-        return_value=OCRPageResult(page_number=1, text="", ocr_used=True)
-    )
     docs = DocumentService(upload_config=UploadConfig(), ocr_provider=provider)
-    page = await docs.process_upload(filename="blank.png", data=sample_png_bytes)
+    with patch.object(
+        provider,
+        "ocr_image",
+        AsyncMock(return_value=OCRPageResult(page_number=1, text="", ocr_used=True)),
+    ):
+        page = await docs.process_upload(filename="blank.png", data=sample_png_bytes)
     assert page.modality is None and page.chunks == [] and page.metadata.ocr_used
     chat = ChatService(llm=MockLLMProvider())
     reply = await chat.handle_chat(

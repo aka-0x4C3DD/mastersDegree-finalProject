@@ -28,7 +28,7 @@ def _b64_key() -> str:
 
 
 def test_default_settings_are_privacy_first_and_loopback() -> None:
-    s = Settings(_env_file=None)  # type: ignore[call-arg]
+    s = Settings(_env_file=None)
     assert s.execution_mode == ExecutionMode.LOCAL_OPENAI
     assert s.auth_mode == AuthMode.LOCAL_LOOPBACK
     assert s.security.host == "127.0.0.1"
@@ -40,7 +40,7 @@ def test_default_settings_are_privacy_first_and_loopback() -> None:
 def test_refuses_debug_on_non_loopback() -> None:
     with pytest.raises(ValidationError, match="debug=True"):
         Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             auth_mode=AuthMode.OIDC,
             oidc=OIDCConfig(
                 issuer_url="https://idp.example.org",
@@ -54,7 +54,7 @@ def test_refuses_debug_on_non_loopback() -> None:
 def test_refuses_local_loopback_auth_on_non_loopback_bind() -> None:
     with pytest.raises(ValidationError, match="local_loopback"):
         Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             auth_mode=AuthMode.LOCAL_LOOPBACK,
             security=SecurityConfig(host="0.0.0.0"),  # noqa: S104
         )
@@ -69,19 +69,19 @@ def test_refuses_wildcard_cors_and_host_allowlist() -> None:
 
 def test_refuses_oidc_without_required_fields() -> None:
     with pytest.raises(ValidationError, match="issuer_url"):
-        Settings(_env_file=None, auth_mode=AuthMode.OIDC)  # type: ignore[call-arg]
+        Settings(_env_file=None, auth_mode=AuthMode.OIDC)
 
 
 def test_refuses_persistence_without_oidc_or_key() -> None:
     with pytest.raises(ValidationError, match="auth_mode='oidc'"):
         Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             chat_persistence=ChatPersistenceConfig(enabled=True),
         )
 
     with pytest.raises(ValidationError, match="32-byte key"):
         Settings(
-            _env_file=None,  # type: ignore[call-arg]
+            _env_file=None,
             auth_mode=AuthMode.OIDC,
             oidc=OIDCConfig(
                 issuer_url="https://idp.example.org",
@@ -92,7 +92,7 @@ def test_refuses_persistence_without_oidc_or_key() -> None:
         )
 
     valid = Settings(
-        _env_file=None,  # type: ignore[call-arg]
+        _env_file=None,
         auth_mode=AuthMode.OIDC,
         oidc=OIDCConfig(
             issuer_url="https://idp.example.org",
@@ -217,7 +217,7 @@ def test_flat_overrides_enforce_the_same_limits_as_nested_settings(
     setting: str, value: object
 ) -> None:
     with pytest.raises(ValidationError):
-        Settings(**{setting: value})
+        Settings.model_validate({setting: value})
 
 
 def test_deployment_env_overrides_keep_nested_defaults(
@@ -285,6 +285,7 @@ def test_deployment_env_overrides_keep_nested_defaults(
     assert cfg.retrieval.search_web_default
     assert cfg.retrieval.connect_timeout_s == 3 and cfg.retrieval.read_timeout_s == 9
     assert cfg.retrieval.max_response_bytes == 8192
+    assert cfg.retrieval.ncbi_api_key is not None
     assert cfg.retrieval.ncbi_api_key.get_secret_value() == "fallback"
     assert cfg.retrieval.ncbi_tool == "education"
     assert cfg.retrieval.ncbi_email == "test@example.org"
@@ -292,7 +293,9 @@ def test_deployment_env_overrides_keep_nested_defaults(
     assert cfg.upload.max_pdf_dpi == 72 and cfg.upload.max_text_chars == 200_000
     assert master not in repr(cfg)
     monkeypatch.setenv("CLINICALGPT_RETRIEVAL__NCBI_API_KEY", "nested")
-    assert Settings().retrieval.ncbi_api_key.get_secret_value() == "nested"
+    nested_key = Settings().retrieval.ncbi_api_key
+    assert nested_key is not None
+    assert nested_key.get_secret_value() == "nested"
 
 
 @pytest.mark.parametrize("bad", ["[]", '{"old": 12}', "{oops"])

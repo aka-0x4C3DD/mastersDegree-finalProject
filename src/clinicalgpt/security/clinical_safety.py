@@ -31,42 +31,42 @@ REMOTE_MODE_WARNING = (
 
 _RED_FLAG_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "chest_pain_cardiac": (
-        re.compile(r"\b(?:severe|crushing|tight(?:ness)?)\s+chest\s+pain\b", re.I),
-        re.compile(r"\bchest\s+pain\b.{0,40}\b(?:left\s+arm|jaw|sweat|breath)\b", re.I),
-        re.compile(r"\bheart\s+attack\b", re.I),
+        re.compile(r"\b(?:severe|crushing|tight(?:ness)?)\s+chest\s+pain\b", re.IGNORECASE),
+        re.compile(r"\bchest\s+pain\b.{0,40}\b(?:left\s+arm|jaw|sweat|breath)\b", re.IGNORECASE),
+        re.compile(r"\bheart\s+attack\b", re.IGNORECASE),
     ),
     "stroke_signs": (
-        re.compile(r"\b(?:facial|face)\s+droop(?:ing)?\b", re.I),
-        re.compile(r"\bslurred\s+speech\b", re.I),
-        re.compile(r"\bsudden\s+(?:numbness|weakness|confusion|vision\s+loss)\b", re.I),
-        re.compile(r"\bstroke\s+symptoms\b", re.I),
+        re.compile(r"\b(?:facial|face)\s+droop(?:ing)?\b", re.IGNORECASE),
+        re.compile(r"\bslurred\s+speech\b", re.IGNORECASE),
+        re.compile(r"\bsudden\s+(?:numbness|weakness|confusion|vision\s+loss)\b", re.IGNORECASE),
+        re.compile(r"\bstroke\s+symptoms\b", re.IGNORECASE),
     ),
     "acute_dyspnea": (
-        re.compile(r"\bcan(?:'t|not)\s+breathe\b", re.I),
-        re.compile(r"\bsevere\s+shortness\s+of\s+breath\b", re.I),
-        re.compile(r"\bgasping\s+for\s+air\b", re.I),
-        re.compile(r"\bturning\s+blue\b", re.I),
+        re.compile(r"\bcan(?:'t|not)\s+breathe\b", re.IGNORECASE),
+        re.compile(r"\bsevere\s+shortness\s+of\s+breath\b", re.IGNORECASE),
+        re.compile(r"\bgasping\s+for\s+air\b", re.IGNORECASE),
+        re.compile(r"\bturning\s+blue\b", re.IGNORECASE),
     ),
     "anaphylaxis": (
-        re.compile(r"\banaphylax(?:is|tic)\b", re.I),
-        re.compile(r"\b(?:throat|tongue|lips?)\s+swelling\b", re.I),
+        re.compile(r"\banaphylax(?:is|tic)\b", re.IGNORECASE),
+        re.compile(r"\b(?:throat|tongue|lips?)\s+swelling\b", re.IGNORECASE),
     ),
     "severe_bleeding": (
-        re.compile(r"\buncontrolled\s+bleeding\b", re.I),
-        re.compile(r"\bsevere\s+bleeding\b", re.I),
-        re.compile(r"\bcoughing\s+up\s+blood\b", re.I),
+        re.compile(r"\buncontrolled\s+bleeding\b", re.IGNORECASE),
+        re.compile(r"\bsevere\s+bleeding\b", re.IGNORECASE),
+        re.compile(r"\bcoughing\s+up\s+blood\b", re.IGNORECASE),
     ),
     "suicidal_ideation": (
-        re.compile(r"\bsuicid(?:e|al)\b", re.I),
-        re.compile(r"\b(?:kill|harm|hurt)\s+myself\b", re.I),
-        re.compile(r"\bwant\s+to\s+die\b", re.I),
+        re.compile(r"\bsuicid(?:e|al)\b", re.IGNORECASE),
+        re.compile(r"\b(?:kill|harm|hurt)\s+myself\b", re.IGNORECASE),
+        re.compile(r"\bwant\s+to\s+die\b", re.IGNORECASE),
     ),
 }
 
 _CITATION_REF_RE = re.compile(
-    r"\[(?:REF[:\s]+)?(PMID[:\s]*\d{1,12}|[A-Za-z0-9._:/-]{1,128})\]", re.I
+    r"\[(?:REF[:\s]+)?(PMID[:\s]*\d{1,12}|[A-Za-z0-9._:/-]{1,128})\]", re.IGNORECASE
 )
-_PMID_REF_RE = re.compile(r"PMID[:\s]*(\d{1,12})", re.I)
+_PMID_REF_RE = re.compile(r"PMID[:\s]*(\d{1,12})", re.IGNORECASE)
 
 
 def detect_emergency_red_flags(text: str) -> list[str]:

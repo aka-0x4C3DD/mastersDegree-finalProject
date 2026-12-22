@@ -50,12 +50,14 @@ def parse_csv_bytes(
         reader = csv.reader(io.StringIO(decoded, newline=""))
         for idx, raw_row in enumerate(reader):
             if len(raw_row) > max_cols:
-                raw_row = raw_row[:max_cols]
+                row = raw_row[:max_cols]
                 truncated = True
                 if not any("columns" in w for w in warnings):
                     warnings.append(f"CSV columns truncated to {max_cols}.")
-            max_seen_cols = max(max_seen_cols, len(raw_row))
-            cleaned = [cell.strip() for cell in raw_row]
+            else:
+                row = raw_row
+            max_seen_cols = max(max_seen_cols, len(row))
+            cleaned = [cell.strip() for cell in row]
             if idx == 0:
                 headers = cleaned
             elif len(rows) >= max_rows:

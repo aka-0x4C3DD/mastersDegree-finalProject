@@ -64,28 +64,24 @@ def _ground_citations(
     allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
     verified_ids, unverified_ids = verify_cited_ids(answer, allowed_ids)
     verified_set = {vid.lower() for vid in verified_ids}
-    citations: list[Citation] = []
-    for passage in passages:
-        citations.append(
-            Citation(
-                id=passage.id,
-                title=passage.title,
-                source_type=passage.source_type.value,
-                url=passage.url,
-                pmid=passage.pmid,
-                doi=passage.doi,
-                excerpt=passage.content[:300] if passage.content else None,
-                verified=passage.id.lower() in verified_set or passage.pmid in verified_set,
-            )
+    citations = [
+        Citation(
+            id=passage.id,
+            title=passage.title,
+            source_type=passage.source_type.value,
+            url=passage.url,
+            pmid=passage.pmid,
+            doi=passage.doi,
+            excerpt=passage.content[:300] if passage.content else None,
+            verified=passage.id.lower() in verified_set or passage.pmid in verified_set,
         )
+        for passage in passages
+    ]
     return citations, unverified_ids
 
 
 def _format_passages_block(passages: Sequence[RetrievedPassage]) -> str:
-    blocks: list[str] = []
-    for passage in passages:
-        blocks.append(f"[{passage.id}] {passage.title}\n{passage.content}")
-    return "\n\n".join(blocks)
+    return "\n\n".join(f"[{p.id}] {p.title}\n{p.content}" for p in passages)
 
 
 class ChatService:
@@ -137,9 +133,11 @@ class ChatService:
         passages: Sequence[RetrievedPassage],
     ) -> list[ChatMessage]:
         messages: list[ChatMessage] = [ChatMessage(role="system", content=build_system_guard())]
-        for hist_msg in req.history:
-            if hist_msg.role in {"user", "assistant"}:
-                messages.append(ChatMessage(role=hist_msg.role, content=hist_msg.content))
+        messages.extend(
+            ChatMessage(role=hist_msg.role, content=hist_msg.content)
+            for hist_msg in req.history
+            if hist_msg.role in {"user", "assistant"}
+        )
 
         user_sections: list[str] = []
         if req.document_context and req.document_context.strip():

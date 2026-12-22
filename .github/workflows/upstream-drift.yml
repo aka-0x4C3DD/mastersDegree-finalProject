@@ -6,8 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  issues: write
+  contents: read # Read repository files for drift checks
 
 concurrency:
   group: ${{ github.workflow }}
@@ -18,6 +17,9 @@ jobs:
     name: Check Python EOL, HF Models & Vendor Drift
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read # Read repository manifests and workflow files
+      issues: write # Open, update, or close the deduplicated upstream drift tracking issue
 
     steps:
       - name: Checkout repository
@@ -118,6 +120,8 @@ jobs:
 
       - name: Fail workflow on EOL runtime or parity error
         if: steps.drift.outputs.exit_code != '0'
+        env:
+          DRIFT_EXIT_CODE: ${{ steps.drift.outputs.exit_code }}
         run: |
-          echo "Upstream drift check failed with exit code ${{ steps.drift.outputs.exit_code }}" >&2
+          echo "Upstream drift check failed with exit code ${DRIFT_EXIT_CODE}" >&2
           exit 1

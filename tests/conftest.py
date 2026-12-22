@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 
 from clinicalgpt.config.settings import (
     AuthMode,
@@ -144,7 +145,7 @@ def oidc_env(
             allowed_origins=("http://127.0.0.1:8000",),
             rate_limit_rpm=600,
             master_key_id="v1",
-            master_key=key_b64,  # type: ignore[arg-type]
+            master_key=SecretStr(key_b64),
         ),
         oidc=OIDCConfig(
             issuer_url="https://idp.example.org",

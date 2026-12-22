@@ -63,6 +63,7 @@ def test_json_preview_and_nested_list() -> None:
     with pytest.raises(ParseError, match="UTF-8"):
         parse_json_bytes(b"\xff")
     parsed = parse_json_bytes(b'[[1,{"x":2}]]', max_chars=5)
+    assert isinstance(parsed.data, list)
     assert parsed.data[0][1] == {"x": 2}
     assert parsed.truncated and parsed.warnings and len(parsed.text) == 5
 

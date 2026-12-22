@@ -2,7 +2,9 @@
 """Provider contracts for interrupted streams, retries, ownership and optional profiles."""
 
 import base64
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -130,7 +132,10 @@ async def test_remote_specialists_empty_inputs_failures_and_client_ownership(own
     rank = HFRouterRerankerProvider(client=hf, model_id="reranker", owns_client=owned)
     ner = HFRouterBioNERProvider(client=hf, model_id="ner", owns_client=owned)
     vision = HFRouterVisionProvider(client=hf, model_id="vision", owns_client=owned)
-    for provider in [emb, rank, vision]:
+    providers_with_model: list[
+        HFRouterEmbeddingProvider | HFRouterRerankerProvider | HFRouterVisionProvider
+    ] = [emb, rank, vision]
+    for provider in providers_with_model:
         assert (await provider.health()).model_id == provider.model_id
     assert (await ner.health()).provider_id == ner.provider_id
     assert await emb.embed([]) == []
@@ -142,17 +147,24 @@ async def test_remote_specialists_empty_inputs_failures_and_client_ownership(own
     assert result.alternatives == {"x-ray": 1.0, "other": 0.0} and result.supported
     with pytest.raises(ProviderNotReadyError, match="empty predictions"):
         await vision.classify_modality(b"image")
-    for method, *args in [
-        (rank.rerank, "q", ["doc"]),
-        (ner.extract_entities, "text"),
-        (vision.classify_modality, b"image"),
-        (emb.embed, ["text"]),
-    ]:
+    calls: list[tuple[Callable[..., Awaitable[Any]], tuple[Any, ...]]] = [
+        (rank.rerank, ("q", ["doc"])),
+        (ner.extract_entities, ("text",)),
+        (vision.classify_modality, (b"image",)),
+        (emb.embed, (["text"],)),
+    ]
+    for method, args in calls:
         with pytest.raises(ProviderNotReadyError, match="provider request failed") as exc:
             await method(*args)
         assert exc.value.__cause__ is failure
-    for provider in [emb, ner, rank, vision]:
-        await provider.aclose()
+    closables: list[
+        HFRouterEmbeddingProvider
+        | HFRouterBioNERProvider
+        | HFRouterRerankerProvider
+        | HFRouterVisionProvider
+    ] = [emb, ner, rank, vision]
+    for closable in closables:
+        await closable.aclose()
     assert api.close.await_count == int(owned)
     assert hf.close.await_count == 3 * int(owned)
     if not owned:

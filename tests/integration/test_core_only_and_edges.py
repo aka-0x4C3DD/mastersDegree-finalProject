@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from collections.abc import Sequence
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,6 +28,7 @@ from clinicalgpt.providers.local_transformers import (
 )
 from clinicalgpt.providers.mocks import MockLLMProvider
 from clinicalgpt.providers.registry import ProviderRegistry
+from clinicalgpt.schemas.chat import ChatMessage
 from clinicalgpt.security.stores import SQLiteEncryptedChatStore, SQLiteEncryptedSessionStore
 from conftest import make_test_pdf_bytes
 
@@ -77,7 +79,7 @@ def _make_encrypted_like_pdf_bytes() -> bytes:
 
 def _make_core_only_client() -> TestClient:
     settings = Settings(
-        _env_file=None,  # type: ignore[call-arg]
+        _env_file=None,
         execution_mode=ExecutionMode.MOCK,
         auth_mode=AuthMode.LOCAL_LOOPBACK,
         upload=UploadConfig(max_bytes=1024 * 1024),
@@ -209,14 +211,14 @@ def test_hf_token_env_alias_and_ncbi_env_alias(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("HF_TOKEN", "hf_test_alias_token_123456")
     monkeypatch.setenv("NCBI_API_KEY", "ncbi_test_key_99")
 
-    s_from_hf = Settings(_env_file=None)  # type: ignore[call-arg]
+    s_from_hf = Settings(_env_file=None)
     assert s_from_hf.hf_token is not None
     assert s_from_hf.hf_token.get_secret_value() == "hf_test_alias_token_123456"
     assert s_from_hf.retrieval.ncbi_api_key is not None
     assert s_from_hf.retrieval.ncbi_api_key.get_secret_value() == "ncbi_test_key_99"
 
     monkeypatch.setenv("CLINICALGPT_HF_TOKEN", "hf_pref_clinicalgpt_token")
-    s_pref = Settings(_env_file=None)  # type: ignore[call-arg]
+    s_pref = Settings(_env_file=None)
     assert s_pref.hf_token is not None
     assert s_pref.hf_token.get_secret_value() == "hf_pref_clinicalgpt_token"
 
@@ -272,7 +274,13 @@ async def test_cancellation_propagates_cleanly_without_hanging() -> None:
     from clinicalgpt.services.chat_service import ChatService
 
     class _SlowLLM(MockLLMProvider):
-        async def generate(self, messages, *, max_tokens=1024, temperature=0.2):  # type: ignore[override]
+        async def generate(
+            self,
+            messages: Sequence[ChatMessage],
+            *,
+            max_tokens: int = 1024,
+            temperature: float = 0.2,
+        ) -> str:
             await asyncio.sleep(5.0)
             return "never"
 

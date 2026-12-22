@@ -14,7 +14,7 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PIL import Image
 
@@ -113,18 +113,32 @@ def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
         raise UploadValidationError("Uploaded image could not be verified") from exc
 
 
-def _validate_office_zip(data: bytes, ext: str, max_uncompressed_bytes: int) -> None:
+def _validate_office_zip(
+    data: bytes,
+    ext: str,
+    max_uncompressed_bytes: int,
+    *,
+    max_entries: int = 2000,
+) -> None:
     if not data.startswith(_ZIP_MAGIC):
         raise UploadValidationError(f"File extension {ext} does not match Office ZIP magic bytes")
     required_prefix = {".docx": "word/", ".pptx": "ppt/", ".xlsx": "xl/"}[ext]
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            names = zf.namelist()
+            infos = zf.infolist()
+            if len(infos) > max_entries:
+                raise UploadValidationError("Office archive entry count exceeds safety limit")
+            names = [info.filename for info in infos]
+            if any(
+                name.startswith(("/", "\\")) or "\\" in name or ".." in PurePosixPath(name).parts
+                for name in names
+            ):
+                raise UploadValidationError("Office archive contains unsafe member path")
             if "[Content_Types].xml" not in names or not any(
                 n.startswith(required_prefix) for n in names
             ):
                 raise UploadValidationError(f"Archive structure does not match {ext}")
-            total_uncompressed = sum(info.file_size for info in zf.infolist())
+            total_uncompressed = sum(info.file_size for info in infos)
             if total_uncompressed > max_uncompressed_bytes:
                 raise UploadValidationError("Office archive uncompressed size exceeds safety limit")
     except zipfile.BadZipFile as exc:
