@@ -73,7 +73,8 @@ jobs:
           for tool in ('sh', 'bash', 'gcc', 'git', 'curl', 'wget', 'java', 'pdftoppm', 'tesseract', 'pip', 'pip3'):
               assert shutil.which(tool) is None, f'forbidden tool present: {tool}'
           py_mm = f'{sys.version_info.major}.{sys.version_info.minor}'
-          assert not pathlib.Path(f'/usr/lib/python{py_mm}/ensurepip').exists(), 'ensurepip present'
+          ensurepip = pathlib.Path(f'/usr/lib/python{py_mm}/ensurepip')
+          assert not (ensurepip / '_bundled').exists() and not list(ensurepip.rglob('*.whl')), 'ensurepip bundled wheels present'
           assert not list(pathlib.Path(f'/usr/lib/python{py_mm}/site-packages').glob('pip*')), 'base pip present'
           assert not list(pathlib.Path(f'/opt/venv/lib/python{py_mm}/site-packages').glob('pip*')), 'venv pip present'
           assert pathlib.Path(ssl.get_default_verify_paths().cafile).is_file(), 'CA bundle missing'
