@@ -14,7 +14,7 @@
 [![Container on main-alt](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/container.yml/badge.svg?branch=main-alt&event=push)](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/container.yml?query=branch%3Amain-alt)
 [![Security on main-alt](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/security.yml/badge.svg?branch=main-alt&event=push)](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/security.yml?query=branch%3Amain-alt)
 
-[Quick start](#quick-start) · [Using the app](#using-the-app) · [Models](#models-and-execution) · [Privacy](#privacy-and-history) · [API](#api-reference) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start) · [Using the app](#using-the-app) · [Architecture](#system-architecture) · [Models](#models-and-execution) · [Privacy](#privacy-and-history) · [API](#api-reference) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -62,6 +62,182 @@ A verified citation means the identifier in the answer matched a retrieved passa
 
 Default limits include **10 MiB per file**, **20 PDF pages** and **25 million pixels per image**. The browser sends up to 20,000 characters of attached text with a chat request. TIFF uploads are rejected. See the [upload checks](src/clinicalgpt/security/uploads.py) and [parsers](src/clinicalgpt/services/parsers).
 
+## System architecture
+
+### Component architecture
+
+```mermaid
+flowchart TB
+    subgraph Client["Client Layer"]
+        UI["Web Interface (Self-Hosted Bootstrap, Marked, DOMPurify)"]
+        APIC["API Clients"]
+    end
+
+    subgraph Edge["Edge & Security Middleware"]
+        MW["HTTP Guard (Host/Origin Allowlist, CSP, No-Store, Rate Limit)"]
+        AUTH["Auth & RBAC (local_loopback | OIDC PKCE S256 + CSRF)"]
+    end
+
+    subgraph Routers["FastAPI /api/v1/* Endpoints"]
+        HE["Health (/health/live, /ready, /info, /capabilities)"]
+        AE["Auth (/auth/me, /login, /callback, /logout)"]
+        CE["Chat & History (/chat, /conversations*)"]
+        DE["Document Analysis (/documents)"]
+        TE["Medical Terms (/terms)"]
+    end
+
+    subgraph Services["Core Domain Services"]
+        CS["Chat Service (Context Window, Prompt Framing, SSE)"]
+        DS["Document Service (Upload Gate, Parsers, OCR Routing)"]
+        TS["Term Service (BioNER + LLM Fallback)"]
+        RS["Retrieval Service (Keyword Rewrite, Embed, Rerank)"]
+        SAFE["Clinical Safety & Nonce Prompt Guard"]
+    end
+
+    subgraph Ingestion["Document & Image Pipeline"]
+        UP["Upload Gate (Magic Bytes, 10 MiB, 25 MP, Reject TIFF)"]
+        TXT["Built-In Parsers (TXT, CSV, Depth-Bounded JSON)"]
+        PDF["PDFium Fast Path (pypdfium2 Text Layer, <= 20 Pages)"]
+        OFF["Optional Office Converter (Docling DOCX, PPTX, XLSX)"]
+    end
+
+    subgraph Providers["Model Provider Registry (SHA-Pinned safetensors in models.toml)"]
+        REG["Provider Registry"]
+        subgraph Modes["Execution Backends"]
+            MB1["Mode B Default: local_openai (llama-server / vLLM / SGLang)"]
+            MB2["Mode B Embedded: local_transformers (CUDA / ROCm / MPS / CPU)"]
+            MA["Mode A Opt-In: hf_router (HF Inference Providers)"]
+            MC["Mode C Dedicated: hf_endpoint (Private HF Endpoint)"]
+            MK["Mock Mode: Deterministic Offline & CI Providers"]
+        end
+        subgraph Roles["Specialist Model Roles"]
+            LLM["Chat LLM (MedGemma 2 / Qwen3.5)"]
+            OCR["Document VLM OCR (Granite Docling v2)"]
+            VIS["Medical Vision (MedSigLIP 448)"]
+            NER["Biomedical NER (OpenMed / Biomedical NER)"]
+            EMB["Embeddings & Reranker (Qwen3-Embedding / MedCPT + BGE)"]
+        end
+    end
+
+    subgraph Data["External Medical APIs & Local Storage"]
+        EGRESS["SafeEgressClient (HTTPS 443 Allowlist + DNS IP Pinning)"]
+        subgraph Sources["Official Medical Sources (Off by Default)"]
+            PM["NCBI PubMed E-utilities"]
+            EPMC["Europe PMC REST API"]
+            MLP["NIH MedlinePlus Connect & Search"]
+        end
+        VDB["Embedded LanceDB Vector Store"]
+        STORE["SessionStore & Opt-In AES-256-GCM SQLite ChatStore"]
+    end
+
+    UI -->|HTTP / SSE| MW
+    APIC -->|HTTP / SSE| MW
+    MW --> AUTH
+    AUTH --> HE & AE & CE & DE & TE
+
+    AE --> STORE
+    CE --> CS
+    CE --> STORE
+    DE --> DS
+    TE --> TS
+
+    CS --> SAFE
+    CS --> RS
+    CS --> REG
+    CS --> STORE
+
+    DS --> UP
+    UP --> TXT & PDF & OFF
+    DS --> SAFE
+    DS --> REG
+    TS --> REG
+
+    RS --> EGRESS
+    EGRESS --> PM & EPMC & MLP
+    RS --> VDB
+    RS --> REG
+
+    REG --> MB1 & MB2 & MA & MC & MK
+    MB1 & MB2 & MA & MC & MK --> LLM & OCR & VIS & NER & EMB
+```
+
+### Request and document lifecycle
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant WebUI as Web Interface
+    participant Edge as Security & Auth Middleware
+    participant API as FastAPI /api/v1/*
+    participant ChatSvc as Chat & Safety Service
+    participant DocSvc as Document Service
+    participant RetSvc as Retrieval & LanceDB
+    participant Egress as SafeEgressClient
+    participant MedAPIs as PubMed / Europe PMC / MedlinePlus
+    participant Registry as Model Provider Registry
+    participant Store as Encrypted ChatStore
+
+    User->>WebUI: Enter medical query (optional attachment, search_web, persist)
+    WebUI->>Edge: POST /api/v1/chat (SSE stream=true)
+    Edge->>API: Verify Host/Origin, rate limit, session/RBAC (reader+), CSRF
+    API->>ChatSvc: Validate non-blank query & cap context at 40 messages
+    ChatSvc->>ChatSvc: Detect emergency red flags & wrap untrusted context with nonce tags
+
+    alt search_web enabled
+        ChatSvc->>Registry: Generate de-identified medical search keywords
+        alt Keywords pass identifier checks
+            ChatSvc->>RetSvc: Retrieve evidence for validated keywords
+            RetSvc->>Egress: HTTPS 443 allowlisted request with pinned IP
+            Egress->>MedAPIs: Query PubMed, Europe PMC & MedlinePlus
+            MedAPIs-->>RetSvc: Passages & canonical IDs (PMID, PMC, MLP)
+            RetSvc->>Registry: Embed & rerank passages alongside LanceDB
+            RetSvc-->>ChatSvc: Ranked passages wrapped as untrusted reference data
+        else Keyword validation fails
+            ChatSvc->>ChatSvc: Skip outbound retrieval & record warning (no raw-query fallback)
+        end
+    else search_web disabled (default)
+        Note over ChatSvc,Egress: Zero keyword generation or outbound medical API calls
+    end
+
+    ChatSvc->>Registry: Stream completion (mock | local_openai | local_transformers | hf_router | hf_endpoint)
+    loop Token chunks
+        Registry-->>ChatSvc: Next text delta
+        ChatSvc-->>WebUI: SSE event: delta
+    end
+
+    ChatSvc->>ChatSvc: Verify cited IDs against retrieved sources & build SafetyBanner
+    opt OIDC persistence enabled AND persist=true
+        ChatSvc->>Store: Atomically append encrypted turn (AES-256-GCM + HKDF-SHA256)
+    end
+    ChatSvc-->>WebUI: SSE events: citations, safety, done
+    WebUI->>WebUI: Sanitize Markdown (Marked + DOMPurify) & highlight terms (/api/v1/terms)
+    WebUI-->>User: Render answer, verified citations & safety notices
+
+    rect rgba(0, 150, 136, 0.10)
+        Note over User,Registry: Document & Image Upload Flow (POST /api/v1/documents)
+        User->>WebUI: Select supported file (TXT, CSV, JSON, PDF, PNG, JPEG)
+        WebUI->>Edge: POST /api/v1/documents (multipart/form-data)
+        Edge->>API: Verify uploader+ role, CSRF & rate limit
+        API->>DocSvc: Check magic bytes, 10 MiB size & 25 MP pixel limits (reject TIFF)
+        alt PDF document
+            DocSvc->>DocSvc: Extract text layer via pypdfium2 (up to 20 pages)
+            opt Scanned or low-text page (< 40 chars)
+                DocSvc->>Registry: Render capped-DPI PNG & run Granite Docling VLM OCR
+            end
+        else PNG or JPEG image
+            DocSvc->>Registry: Run Granite Docling VLM OCR & optional MedSigLIP modality check
+        else TXT, CSV, JSON (or optional Docling Office)
+            DocSvc->>DocSvc: Parse structured text, rows, depth-bounded JSON or Office file
+        end
+        DocSvc->>Registry: Extract BioNER entities & chunk text
+        Registry-->>DocSvc: Entities, OCR text & warnings
+        DocSvc-->>WebUI: DocumentAnalysisResponse + OCR numeric verification banner
+        WebUI-->>User: Display attachment bar (up to 20,000 chars kept in tab memory only)
+    end
+```
+
+See [docs/architecture.md](docs/architecture.md) for package responsibilities, upload bounds and API schemas.
+
 ## Models and execution
 
 ### Connect a local server
@@ -102,21 +278,6 @@ uv run --no-sync clinicalgpt serve
 Hardware labels are planning estimates. Context size, precision and loaded auxiliary models affect memory use. Accept the applicable model terms and set `HF_TOKEN` before downloading gated weights. The [manifest](models.toml) pins revisions for in-process loading, requires `safetensors` and disables remote code. The operator of an external server controls its weights and logging.
 
 Read the [deployment guide](docs/deployment-modes.md) for model access, remote providers, OIDC and containers.
-
-### Architecture at a glance
-
-```mermaid
-flowchart LR
-    UI["Browser UI (self-hosted vendor + DOMPurify)"] -->|HTTP / SSE| API["FastAPI /api/v1/*"]
-    CLIENT["API client"] -->|HTTP / SSE| API
-    API --> MW["Security middleware (Host/Origin, OIDC/RBAC/CSRF, CSP, rate limit)"]
-    MW --> SVC["Services (chat, documents, terms, safety)"]
-    SVC --> EGRESS["SafeEgressClient (PubMed, Europe PMC, MedlinePlus)"]
-    SVC --> VDB["Embedded LanceDB"]
-    SVC --> REG["Provider registry (mock, local_openai, local_transformers, hf_router, hf_endpoint)"]
-```
-
-See [docs/architecture.md](docs/architecture.md) for full component contracts, upload checks and retrieval flow.
 
 ### Run with Docker Compose
 
