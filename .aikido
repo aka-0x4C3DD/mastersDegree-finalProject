@@ -1,0 +1,21 @@
+# Aikido Security repository scan & AutoFix configuration
+# Note: exclude.paths uses simple string inclusion (wildcards are not supported).
+exclude:
+  paths:
+    - src/clinicalgpt/static/vendor/
+    - graphify-out/
+    - .qlty/
+    - .venv/
+    - .sonar-config.json
+
+autofix:
+  fix_context:
+    - path: AGENTS.md
+      language: python
+  pr_config:
+    branch_prefix: "fix/aikido-"
+    title_prefix: "fix(security): "
+    commit_prefix: "fix(security): "
+    labels: "security"
+    draft_pr: false
+    auto_merge: false

@@ -96,6 +96,7 @@ class LocalDocumentOCRProvider:
         hf_token: str | None = None,
         min_text_chars: int = DEFAULT_MIN_TEXT_LAYER_CHARS,
     ) -> None:
+        """Initialize the local PDF text-layer and VLM OCR provider."""
         self._entry = validate_model_entry(entry)
         self._hf_token = hf_token
         self._min_text_chars = min_text_chars
@@ -105,9 +106,11 @@ class LocalDocumentOCRProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured VLM OCR repository identifier."""
         return self._entry.repo_id
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
+        """Lazily load and cache the VLM processor and safetensors model."""
         require_local_torch()
         if self._processor is not None and self._model is not None:
             return self._processor, self._model
@@ -154,6 +157,7 @@ class LocalDocumentOCRProvider:
         return self._processor, self._model
 
     def _ocr_image_sync(self, image_bytes: bytes, page_number: int) -> OCRPageResult:
+        """Run VLM OCR synchronously on a single encoded page image."""
         import torch
         from PIL import Image
 
@@ -191,6 +195,7 @@ class LocalDocumentOCRProvider:
         )
 
     async def ocr_image(self, image_bytes: bytes, *, page_number: int = 1) -> OCRPageResult:
+        """Run VLM OCR on a single image on a worker thread."""
         try:
             return await asyncio.to_thread(self._ocr_image_sync, image_bytes, page_number)
         except ProviderNotReadyError:
@@ -205,6 +210,7 @@ class LocalDocumentOCRProvider:
         max_pages: int = 20,
         dpi: int = 150,
     ) -> list[OCRPageResult]:
+        """Extract PDF pages via pypdfium2 and fall back to VLM OCR on scanned pages."""
         try:
             fast_pages, total_pages = await asyncio.to_thread(
                 extract_pdf_text_fast_path, pdf_bytes, max_pages=max_pages
@@ -255,6 +261,7 @@ class LocalDocumentOCRProvider:
         return results
 
     async def health(self) -> ProviderHealth:
+        """Report OCR readiness, noting whether the optional VLM extra is installed."""
         installed = is_local_torch_installed()
         return ProviderHealth(
             provider_id="local_document_ocr",
@@ -267,5 +274,6 @@ class LocalDocumentOCRProvider:
         )
 
     async def aclose(self) -> None:
+        """Release references to the loaded VLM model and processor."""
         self._model = None
         self._processor = None

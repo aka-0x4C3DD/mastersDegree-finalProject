@@ -35,6 +35,7 @@ class SessionRecord:
     extra: dict[str, str] = field(default_factory=dict)
 
     def is_expired(self, *, now: float | None = None) -> bool:
+        """Return True when the session expiry timestamp has been reached."""
         current = time.time() if now is None else now
         return current >= self.expires_at
 
@@ -51,24 +52,38 @@ class SessionStore(Protocol):
         display_name: str | None = None,
         email: str | None = None,
         persistence_opt_in: bool = False,
-    ) -> SessionRecord: ...
+    ) -> SessionRecord:
+        """Create and persist a new authenticated session record."""
+        ...
 
-    def get(self, session_id: str) -> SessionRecord | None: ...
+    def get(self, session_id: str) -> SessionRecord | None:
+        """Retrieve an unexpired session record by ID, or None if absent."""
+        ...
 
-    def update_persistence_opt_in(self, session_id: str, opt_in: bool) -> bool: ...
+    def update_persistence_opt_in(self, session_id: str, opt_in: bool) -> bool:
+        """Update a session's chat persistence opt-in flag."""
+        ...
 
-    def delete(self, session_id: str) -> None: ...
+    def delete(self, session_id: str) -> None:
+        """Delete a single session record by ID."""
+        ...
 
-    def delete_all_for_user(self, user_id: str) -> int: ...
+    def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all sessions belonging to a user and return the count removed."""
+        ...
 
-    def purge_expired(self) -> int: ...
+    def purge_expired(self) -> int:
+        """Remove all expired sessions and return the count purged."""
+        ...
 
 
 class ChatStore(Protocol):
     """Protocol for optional per-user encrypted conversation persistence."""
 
     @property
-    def is_persistent(self) -> bool: ...
+    def is_persistent(self) -> bool:
+        """Return True when conversations are durably persisted."""
+        ...
 
     def save_conversation(
         self,
@@ -80,34 +95,50 @@ class ChatStore(Protocol):
         append: bool = False,
         retention_days: int = 30,
         max_conversations: int = 100,
-    ) -> ConversationSummary: ...
+    ) -> ConversationSummary:
+        """Persist or append messages for a user-owned conversation."""
+        ...
 
-    def list_conversations(self, user_id: str) -> list[ConversationSummary]: ...
+    def list_conversations(self, user_id: str) -> list[ConversationSummary]:
+        """List unexpired conversation summaries owned by a user."""
+        ...
 
-    def get_conversation(self, user_id: str, conversation_id: str) -> ConversationDetail | None: ...
+    def get_conversation(self, user_id: str, conversation_id: str) -> ConversationDetail | None:
+        """Return full conversation details owned by a user, or None."""
+        ...
 
-    def delete_conversation(self, user_id: str, conversation_id: str) -> bool: ...
+    def delete_conversation(self, user_id: str, conversation_id: str) -> bool:
+        """Delete a single user-owned conversation and return True if removed."""
+        ...
 
-    def delete_all_for_user(self, user_id: str) -> int: ...
+    def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all conversations belonging to a user and return the count removed."""
+        ...
 
-    def purge_expired(self) -> int: ...
+    def purge_expired(self) -> int:
+        """Remove all expired conversations and return the count purged."""
+        ...
 
 
 class _RowMapping(Protocol):
     """Structural lookup protocol for sqlite3.Row keyed column access."""
 
-    def __getitem__(self, key: str) -> Any: ...
+    def __getitem__(self, key: str) -> Any:
+        """Return the column value associated with key."""
+        ...
 
 
 class InMemorySessionStore:
     """Default ephemeral session store (zero disk persistence)."""
 
     def __init__(self, *, max_sessions: int = 4096) -> None:
+        """Initialize the bounded in-memory session dictionary and lock."""
         self._sessions: dict[str, SessionRecord] = {}
         self._max_sessions = max(1, max_sessions)
         self._lock = threading.Lock()
 
     def _purge_expired_locked(self, now: float) -> int:
+        """Purge expired in-memory sessions while holding self._lock."""
         expired = [sid for sid, rec in self._sessions.items() if rec.is_expired(now=now)]
         for sid in expired:
             self._sessions.pop(sid, None)
@@ -123,6 +154,7 @@ class InMemorySessionStore:
         email: str | None = None,
         persistence_opt_in: bool = False,
     ) -> SessionRecord:
+        """Create and store a new in-memory session, evicting oldest if full."""
         now = time.time()
         record = SessionRecord(
             session_id=secrets.token_urlsafe(32),
@@ -144,6 +176,7 @@ class InMemorySessionStore:
         return record
 
     def get(self, session_id: str) -> SessionRecord | None:
+        """Fetch an active session from memory, deleting it if expired."""
         with self._lock:
             record = self._sessions.get(session_id)
             if record is None:
@@ -154,6 +187,7 @@ class InMemorySessionStore:
             return record
 
     def update_persistence_opt_in(self, session_id: str, opt_in: bool) -> bool:
+        """Update the persistence opt-in flag on an active in-memory session."""
         with self._lock:
             record = self._sessions.get(session_id)
             if record is None or record.is_expired():
@@ -162,10 +196,12 @@ class InMemorySessionStore:
             return True
 
     def delete(self, session_id: str) -> None:
+        """Delete an in-memory session by ID if present."""
         with self._lock:
             self._sessions.pop(session_id, None)
 
     def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all in-memory sessions owned by user_id."""
         with self._lock:
             to_delete = [sid for sid, rec in self._sessions.items() if rec.user_id == user_id]
             for sid in to_delete:
@@ -173,6 +209,7 @@ class InMemorySessionStore:
             return len(to_delete)
 
     def purge_expired(self) -> int:
+        """Purge expired sessions from memory and return the count removed."""
         now = time.time()
         with self._lock:
             return self._purge_expired_locked(now)
@@ -183,6 +220,7 @@ class EphemeralChatStore:
 
     @property
     def is_persistent(self) -> bool:
+        """Return False because this store never writes conversations to disk."""
         return False
 
     def save_conversation(
@@ -196,6 +234,7 @@ class EphemeralChatStore:
         retention_days: int = 30,
         max_conversations: int = 100,
     ) -> ConversationSummary:
+        """Return a transient summary without persisting conversation data."""
         now = datetime.now(UTC)
         return ConversationSummary(
             conversation_id=conversation_id,
@@ -207,28 +246,35 @@ class EphemeralChatStore:
         )
 
     def list_conversations(self, user_id: str) -> list[ConversationSummary]:
+        """Return an empty list because no conversations are stored."""
         return []
 
     def get_conversation(self, user_id: str, conversation_id: str) -> ConversationDetail | None:
+        """Always return None because no conversations are stored."""
         return None
 
     def delete_conversation(self, user_id: str, conversation_id: str) -> bool:
+        """Always return False because no conversations are stored."""
         return False
 
     def delete_all_for_user(self, user_id: str) -> int:
+        """Always return 0 because no conversations are stored."""
         return 0
 
     def purge_expired(self) -> int:
+        """Always return 0 because no conversations are stored."""
         return 0
 
 
 def _chmod_owner_file(path: Path) -> None:
+    """Restrict a SQLite database or sidecar file to owner read/write permissions."""
     # Owner-only DB/sidecar file (CWE-732); Semgrep flags 0o600/0o700 as permissive.
     # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     os.chmod(path, 0o600)
 
 
 def _open_secure_sqlite(db_path: Path) -> sqlite3.Connection:
+    """Open a non-symlink SQLite database with 0o600/0o700 permissions and hardened pragmas."""
     if db_path.is_symlink():
         raise ValueError("Refusing to open symlinked SQLite database path")
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +304,7 @@ class SQLiteEncryptedSessionStore:
     """SQLite-backed session store encrypting session payloads with AES-256-GCM."""
 
     def __init__(self, db_path: Path, cipher: EnvelopeCipher) -> None:
+        """Open the encrypted session database and initialize its schema."""
         self._db_path = Path(db_path)
         self._cipher = cipher
         self._lock = threading.Lock()
@@ -280,16 +327,20 @@ class SQLiteEncryptedSessionStore:
         os.chmod(self._db_path, 0o600)
 
     def close(self) -> None:
+        """Close the SQLite session store connection under lock."""
         with self._lock:
             self._conn.close()
 
     def __enter__(self) -> SQLiteEncryptedSessionStore:
+        """Enter the context manager and return this session store."""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """Exit the context manager and close the database connection."""
         self.close()
 
     def _serialize(self, record: SessionRecord) -> bytes:
+        """Encrypt a SessionRecord into a serialized envelope blob."""
         payload = {
             "roles": sorted(r.value for r in record.roles),
             "csrf_token": record.csrf_token,
@@ -307,6 +358,7 @@ class SQLiteEncryptedSessionStore:
         ).to_blob()
 
     def _deserialize(self, row: _RowMapping) -> SessionRecord:
+        """Decrypt a SQLite session row back into a SessionRecord."""
         envelope = EncryptedEnvelope.from_blob(bytes(row["envelope"]))
         plaintext = self._cipher.decrypt(
             envelope,
@@ -337,6 +389,7 @@ class SQLiteEncryptedSessionStore:
         email: str | None = None,
         persistence_opt_in: bool = False,
     ) -> SessionRecord:
+        """Encrypt and insert a new session row into SQLite."""
         now = time.time()
         record = SessionRecord(
             session_id=secrets.token_urlsafe(32),
@@ -360,6 +413,7 @@ class SQLiteEncryptedSessionStore:
         return record
 
     def get(self, session_id: str) -> SessionRecord | None:
+        """Fetch and decrypt an unexpired session row, purging it if expired."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT session_id, user_id, expires_at, envelope "
@@ -377,6 +431,7 @@ class SQLiteEncryptedSessionStore:
             return self._deserialize(row)
 
     def update_persistence_opt_in(self, session_id: str, opt_in: bool) -> bool:
+        """Re-encrypt an active session row with an updated persistence opt-in flag."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT session_id, user_id, expires_at, envelope "
@@ -396,17 +451,20 @@ class SQLiteEncryptedSessionStore:
             return True
 
     def delete(self, session_id: str) -> None:
+        """Delete a single session row from SQLite."""
         with self._lock:
             self._conn.execute("DELETE FROM encrypted_sessions WHERE session_id = ?", (session_id,))
             self._conn.commit()
 
     def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all session rows for user_id and return the row count."""
         with self._lock:
             cur = self._conn.execute("DELETE FROM encrypted_sessions WHERE user_id = ?", (user_id,))
             self._conn.commit()
             return cur.rowcount
 
     def purge_expired(self) -> int:
+        """Delete expired session rows and return the row count."""
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM encrypted_sessions WHERE expires_at <= ?", (time.time(),)
@@ -419,6 +477,7 @@ class SQLiteEncryptedChatStore:
     """SQLite WAL chat store with AES-256-GCM envelope encryption (zero plaintext on disk)."""
 
     def __init__(self, db_path: Path, cipher: EnvelopeCipher) -> None:
+        """Open the encrypted conversation database and initialize its schema."""
         self._db_path = Path(db_path)
         self._cipher = cipher
         self._lock = threading.Lock()
@@ -447,16 +506,20 @@ class SQLiteEncryptedChatStore:
 
     @property
     def is_persistent(self) -> bool:
+        """Return True because conversations are persisted in encrypted SQLite."""
         return True
 
     def close(self) -> None:
+        """Close the SQLite chat store connection under lock."""
         with self._lock:
             self._conn.close()
 
     def __enter__(self) -> SQLiteEncryptedChatStore:
+        """Enter the context manager and return this chat store."""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """Exit the context manager and close the database connection."""
         self.close()
 
     def save_conversation(
@@ -548,6 +611,7 @@ class SQLiteEncryptedChatStore:
         )
 
     def _decrypt_payload(self, row: _RowMapping) -> tuple[str, list[ChatMessage]]:
+        """Decrypt a conversation row envelope into its title and message list."""
         envelope = EncryptedEnvelope.from_blob(bytes(row["envelope"]))
         plaintext = self._cipher.decrypt(
             envelope,
@@ -560,6 +624,7 @@ class SQLiteEncryptedChatStore:
         return str(data["title"]), messages
 
     def list_conversations(self, user_id: str) -> list[ConversationSummary]:
+        """List unexpired encrypted conversation summaries for user_id."""
         now_ts = time.time()
         with self._lock:
             rows = self._conn.execute(
@@ -588,6 +653,7 @@ class SQLiteEncryptedChatStore:
             return summaries
 
     def get_conversation(self, user_id: str, conversation_id: str) -> ConversationDetail | None:
+        """Fetch and decrypt a user-owned conversation, deleting it if expired."""
         now_ts = time.time()
         with self._lock:
             row = self._conn.execute(
@@ -619,6 +685,7 @@ class SQLiteEncryptedChatStore:
             )
 
     def delete_conversation(self, user_id: str, conversation_id: str) -> bool:
+        """Delete one conversation row owned by user_id."""
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM encrypted_conversations WHERE user_id = ? AND conversation_id = ?",
@@ -628,6 +695,7 @@ class SQLiteEncryptedChatStore:
             return cur.rowcount > 0
 
     def delete_all_for_user(self, user_id: str) -> int:
+        """Delete all conversation rows owned by user_id."""
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM encrypted_conversations WHERE user_id = ?", (user_id,)
@@ -636,6 +704,7 @@ class SQLiteEncryptedChatStore:
             return cur.rowcount
 
     def purge_expired(self) -> int:
+        """Delete expired conversation rows and return the row count."""
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM encrypted_conversations WHERE expires_at <= ?", (time.time(),)

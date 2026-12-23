@@ -2,7 +2,7 @@ name: Container
 
 on:
   push:
-    branches: ["main", "main-alt"]
+    branches: ["main-alt"]
     paths:
       - "Dockerfile"
       - ".dockerignore"
@@ -14,7 +14,7 @@ on:
       - "src/**"
       - ".github/workflows/container.yml"
   pull_request:
-    branches: ["main", "main-alt"]
+    branches: ["main-alt"]
     paths:
       - "Dockerfile"
       - ".dockerignore"
@@ -46,6 +46,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'schedule' && 'main-alt' || '' }}
           persist-credentials: false
 
       - name: Set up Docker Buildx

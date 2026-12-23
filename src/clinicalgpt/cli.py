@@ -26,6 +26,7 @@ app = typer.Typer(
 
 
 def _format_token_state(value: object) -> str:
+    """Return a redacted presence indicator for a secret or string token value."""
     if value is None:
         return "unset"
     getter = getattr(value, "get_secret_value", None)
@@ -83,6 +84,7 @@ def serve(
 
 
 async def _probe_openai_endpoint(url: str, *, timeout_s: float = 3.0) -> str:
+    """Probe an OpenAI-compatible /models endpoint and summarize reachability."""
     models_url = f"{url.rstrip('/')}/models"
     try:
         async with httpx.AsyncClient(timeout=timeout_s, trust_env=False) as client:
@@ -186,6 +188,7 @@ def smoke(
     """Run an end-to-end health + single-turn smoke check against the active mode."""
 
     async def _run() -> int:
+        """Probe provider health, generate a smoke reply, and return an exit status."""
         settings = Settings()
         registry = build_provider_registry(settings)
         try:

@@ -22,10 +22,12 @@ class EuropePMCConnector:
     """Official Europe PMC JSON search connector (zero HTML scraping)."""
 
     def __init__(self, egress: SafeEgressClient) -> None:
+        """Initialize the Europe PMC connector with an SSRF-safe egress client."""
         self._egress = egress
 
     @property
     def source_type(self) -> SourceType:
+        """Return SourceType.EUROPE_PMC."""
         return SourceType.EUROPE_PMC
 
     async def search(
@@ -34,6 +36,7 @@ class EuropePMCConnector:
         *,
         max_results: int = 5,
     ) -> list[RetrievedPassage]:
+        """Query the Europe PMC REST JSON API and return normalized passages."""
         query = " ".join(k.strip() for k in keywords if k.strip())
         if not query:
             return []

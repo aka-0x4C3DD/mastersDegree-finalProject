@@ -100,6 +100,7 @@ class OIDCConfig(BaseModel):
 
     @property
     def is_configured(self) -> bool:
+        """Return True when issuer URL, client ID, and redirect URI are all non-blank."""
         return bool(
             self.issuer_url.strip() and self.client_id.strip() and self.redirect_uri.strip()
         )
@@ -159,6 +160,7 @@ class SecurityConfig(BaseModel):
     @field_validator("allowed_origins")
     @classmethod
     def _reject_wildcard_origin(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Reject wildcard entries in the CORS allowed origins list."""
         for origin in value:
             if origin.strip() == "*":
                 raise ValueError("Wildcard CORS origin '*' is prohibited")
@@ -167,6 +169,7 @@ class SecurityConfig(BaseModel):
     @field_validator("allowed_hosts")
     @classmethod
     def _reject_wildcard_host(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Reject wildcard entries in the Host header allowlist."""
         for host in value:
             if host.strip() == "*":
                 raise ValueError("Wildcard Host allowlist '*' is prohibited")
@@ -258,6 +261,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _merge_flat_overrides_and_enforce_fail_closed(self) -> Settings:
+        """Merge flat env overrides into nested configs and enforce fail-closed rules."""
         sec_updates: dict[str, object] = {}
         if self.host is not None:
             sec_updates["host"] = self.host

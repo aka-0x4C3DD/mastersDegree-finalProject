@@ -11,6 +11,7 @@ from clinicalgpt.services.retrieval.vector_store.base import VectorRecord
 
 
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    """Compute cosine similarity between two equal-length float sequences."""
     if len(a) != len(b) or not a:
         return 0.0
     dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -25,9 +26,11 @@ class InMemoryVectorStore:
     """Simple process-local vector store requiring zero disk I/O."""
 
     def __init__(self) -> None:
+        """Initialize an empty in-memory vector record mapping."""
         self._records: dict[str, VectorRecord] = {}
 
     async def upsert(self, records: Sequence[VectorRecord]) -> int:
+        """Insert or overwrite vector records keyed by passage ID."""
         for rec in records:
             self._records[rec.passage.id] = rec
         return len(records)
@@ -38,6 +41,7 @@ class InMemoryVectorStore:
         *,
         limit: int = 5,
     ) -> list[RetrievedPassage]:
+        """Rank stored passages by cosine similarity and return the top limit."""
         scored = [
             (rec.passage, _cosine_similarity(query_vector, rec.vector))
             for rec in self._records.values()
@@ -49,6 +53,7 @@ class InMemoryVectorStore:
         ]
 
     async def delete_by_ids(self, ids: Sequence[str]) -> int:
+        """Remove stored records whose IDs appear in ids."""
         deleted = 0
         for item_id in ids:
             if self._records.pop(item_id, None) is not None:
@@ -56,4 +61,5 @@ class InMemoryVectorStore:
         return deleted
 
     async def count(self) -> int:
+        """Return the number of stored vector records."""
         return len(self._records)

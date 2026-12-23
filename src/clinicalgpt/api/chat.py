@@ -20,6 +20,7 @@ router = APIRouter(prefix="/api/v1", tags=["chat"])
 
 
 def _format_sse(event: str, data: dict[str, object]) -> str:
+    """Serialize a named event and JSON payload as a Server-Sent Events frame."""
     payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
 
@@ -39,6 +40,7 @@ async def post_chat(
     if body.stream:
 
         async def _event_source() -> AsyncIterator[str]:
+            """Yield formatted SSE frames for each event from chat_service.stream_chat."""
             async for event in chat_service.stream_chat(
                 body,
                 principal=principal,

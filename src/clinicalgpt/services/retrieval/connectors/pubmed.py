@@ -25,10 +25,15 @@ _PMID_RE = re.compile(r"^\d{1,12}$")
 
 
 class _TextElement(Protocol):
-    def itertext(self) -> Iterable[str]: ...
+    """Minimal XML element protocol exposing itertext."""
+
+    def itertext(self) -> Iterable[str]:
+        """Yield text fragments contained within the element subtree."""
+        ...
 
 
 def _collapse_text(elem: _TextElement | None) -> str:
+    """Concatenate and whitespace-normalize text from an optional XML element."""
     if elem is None:
         return ""
     return " ".join("".join(elem.itertext()).split())
@@ -45,6 +50,7 @@ class PubMedConnector:
         email: str = "",
         api_key: str | None = None,
     ) -> None:
+        """Initialize the PubMed connector with egress client and rate-limit settings."""
         self._egress = egress
         self._tool = tool
         self._email = email
@@ -56,9 +62,11 @@ class PubMedConnector:
 
     @property
     def source_type(self) -> SourceType:
+        """Return SourceType.PUBMED."""
         return SourceType.PUBMED
 
     async def _throttle(self) -> None:
+        """Enforce minimum spacing between outbound NCBI E-utilities requests."""
         async with self._rate_lock:
             now = time.monotonic()
             wait = self._min_interval_s - (now - self._last_call)
@@ -67,6 +75,7 @@ class PubMedConnector:
             self._last_call = time.monotonic()
 
     def _base_params(self) -> dict[str, str | int]:
+        """Build common Entrez identification query parameters."""
         params: dict[str, str | int] = {"tool": self._tool}
         if self._email:
             params["email"] = self._email
@@ -80,6 +89,7 @@ class PubMedConnector:
         *,
         max_results: int = 5,
     ) -> list[RetrievedPassage]:
+        """Run esearch followed by efetch XML retrieval for matching PubMed abstracts."""
         term = " AND ".join(k.strip() for k in keywords if k.strip())
         if not term:
             return []
@@ -121,6 +131,7 @@ class PubMedConnector:
         return self._parse_efetch_xml(raw_xml)
 
     def _parse_efetch_xml(self, raw_xml: bytes) -> list[RetrievedPassage]:
+        """Safely parse PubMed efetch XML bytes into RetrievedPassage objects."""
         try:
             root = DefusedET.fromstring(raw_xml)
         except Exception:

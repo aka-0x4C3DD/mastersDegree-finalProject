@@ -60,6 +60,7 @@ def _is_forbidden_ip(ip_str: str) -> bool:
 
 
 def _is_ip_literal(hostname: str) -> bool:
+    """Return True if hostname parses directly as an IPv4 or IPv6 literal."""
     try:
         ipaddress.ip_address(hostname.strip("[]"))
         return True
@@ -68,6 +69,7 @@ def _is_ip_literal(hostname: str) -> bool:
 
 
 def _matches_allowlist(hostname: str, allowed_hosts: Sequence[str]) -> bool:
+    """Return True if hostname matches an exact or dot-prefixed allowlist entry."""
     host = hostname.lower().rstrip(".")
     for raw_entry in allowed_hosts:
         entry = raw_entry.strip().lower().rstrip(".")
@@ -132,6 +134,7 @@ def validate_egress_url(
 
 
 def _default_resolver(hostname: str, port: int) -> list[str]:
+    """Resolve hostname via getaddrinfo into deduplicated IP address strings."""
     infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     ips: list[str] = []
     for info in infos:
@@ -145,6 +148,8 @@ def _default_resolver(hostname: str, port: int) -> list[str]:
 
 @dataclass
 class _CircuitState:
+    """Tracks consecutive failure counts and cooldown expiry for one host."""
+
     failures: int = 0
     open_until: float = 0.0
 
@@ -168,6 +173,7 @@ class SafeEgressClient:
         allow_insecure_loopback_http: bool = False,
         pin_resolved_ip: bool = True,
     ) -> None:
+        """Initialize the SSRF-safe HTTP client with allowlist, caps, and breaker settings."""
         self._allowed_hosts = tuple(allowed_hosts)
         self._max_response_bytes = max_response_bytes
         self._user_agent = user_agent
@@ -193,29 +199,36 @@ class SafeEgressClient:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying httpx.AsyncClient."""
         await self._client.aclose()
 
     async def __aenter__(self) -> SafeEgressClient:
+        """Enter the async context manager and return this client."""
         return self
 
     async def __aexit__(self, *_: object) -> None:
+        """Exit the async context manager and close the underlying client."""
         await self.aclose()
 
     def _check_circuit(self, host: str) -> None:
+        """Raise EgressError if the circuit breaker is currently open for host."""
         state = self._circuits.get(host)
         if state and state.open_until > time.monotonic():
             raise EgressError(f"Circuit breaker open for host {host!r}")
 
     def _record_success(self, host: str) -> None:
+        """Clear any accumulated circuit-breaker failure state for host."""
         self._circuits.pop(host, None)
 
     def _record_failure(self, host: str) -> None:
+        """Increment failure count for host and open the circuit once threshold is hit."""
         state = self._circuits.setdefault(host, _CircuitState())
         state.failures += 1
         if state.failures >= self._cb_failures:
             state.open_until = time.monotonic() + self._cb_cooldown_s
 
     async def _resolve_and_verify(self, hostname: str, port: int, scheme: str) -> str:
+        """Resolve hostname asynchronously and reject forbidden or empty IP results."""
         if (
             self._allow_insecure_loopback_http
             and scheme == "http"
@@ -237,6 +250,7 @@ class SafeEgressClient:
         return ips[0]
 
     def _build_pinned_url(self, url: str, resolved_ip: str, port: int) -> str:
+        """Rewrite a validated URL to connect directly to its verified IP address."""
         parts = urlsplit(url)
         host_literal = f"[{resolved_ip}]" if ":" in resolved_ip else resolved_ip
         netloc = host_literal if port in (80, 443) else f"{host_literal}:{port}"
@@ -348,6 +362,7 @@ class SafeEgressClient:
         headers: dict[str, str] | None = None,
         max_redirects: int = 0,
     ) -> bytes:
+        """Fetch response bytes via GET and raise EgressError on HTTP error status."""
         status, _, body = await self.request_bytes(
             "GET", url, params=params, headers=headers, max_redirects=max_redirects
         )

@@ -26,6 +26,7 @@ class LocalOpenAIVisionProvider:
         owns_client: bool = False,
         max_attempts: int = 2,
     ) -> None:
+        """Initialize the local multimodal OpenAI-compatible OCR provider."""
         self._client = client
         self._model_id = model_id
         self._owns_client = owns_client
@@ -33,6 +34,7 @@ class LocalOpenAIVisionProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured vision model identifier."""
         return self._model_id
 
     async def ocr_image(
@@ -42,6 +44,7 @@ class LocalOpenAIVisionProvider:
         page_number: int = 1,
         mime_type: str = "image/png",
     ) -> OCRPageResult:
+        """Extract text from image bytes via a base64 data-URI chat completion."""
         encoded = base64.b64encode(image_bytes).decode("ascii")
         messages = [
             {
@@ -64,6 +67,7 @@ class LocalOpenAIVisionProvider:
         ]
 
         async def _call() -> Any:
+            """Send the multimodal OCR chat completion request."""
             return await self._client.chat.completions.create(
                 model=self._model_id,
                 messages=messages,  # type: ignore[arg-type]
@@ -97,6 +101,7 @@ class LocalOpenAIVisionProvider:
         )
 
     async def health(self) -> ProviderHealth:
+        """Probe the local /models endpoint and return vision readiness metadata."""
         try:
             await self._client.models.list()
             return ProviderHealth(
@@ -117,5 +122,6 @@ class LocalOpenAIVisionProvider:
             )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()

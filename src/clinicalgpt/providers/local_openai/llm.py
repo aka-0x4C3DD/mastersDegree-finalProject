@@ -19,6 +19,7 @@ class LocalOpenAILLMProvider(HFRouterLLMProvider):
         owns_client: bool = True,
         max_attempts: int = 2,
     ) -> None:
+        """Initialize the local OpenAI-compatible LLM provider."""
         super().__init__(
             client=client,
             model_id=model_id,

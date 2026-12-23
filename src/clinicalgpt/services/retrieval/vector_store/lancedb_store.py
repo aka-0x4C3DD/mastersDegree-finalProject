@@ -18,6 +18,7 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 
 
 def _row_to_record(rec: VectorRecord) -> dict[str, Any]:
+    """Serialize a VectorRecord into a flat dictionary row for LanceDB."""
     p = rec.passage
     return {
         "id": p.id,
@@ -33,6 +34,7 @@ def _row_to_record(rec: VectorRecord) -> dict[str, Any]:
 
 
 def _row_to_passage(row: dict[str, Any]) -> RetrievedPassage:
+    """Convert a LanceDB query result row back into a RetrievedPassage."""
     raw_dist = float(row.get("_distance", 0.0) or 0.0)
     score = round(1.0 / (1.0 + max(0.0, raw_dist)), 6)
     raw_year = int(row.get("published_year", 0) or 0)
@@ -55,18 +57,21 @@ class LanceDBVectorStore:
     """Persistent embedded LanceDB store supporting upsert, search, and delete."""
 
     def __init__(self, path: Path | str, *, table_name: str = "passages") -> None:
+        """Initialize the lazy LanceDB store at path for table_name."""
         self._path = Path(path)
         self._table_name = table_name
         self._db: Any = None
         self._table: Any = None
 
     def _connect_sync(self) -> Any:
+        """Open or return the cached LanceDB database connection."""
         if self._db is None:
             self._path.mkdir(parents=True, exist_ok=True)
             self._db = lancedb.connect(str(self._path))
         return self._db
 
     def _get_table_sync(self) -> Any | None:
+        """Open and cache the target LanceDB table if it already exists."""
         db = self._connect_sync()
         if self._table is not None:
             return self._table
@@ -77,6 +82,7 @@ class LanceDBVectorStore:
         return self._table
 
     def _upsert_sync(self, records: Sequence[VectorRecord]) -> int:
+        """Synchronously insert or replace vector records in LanceDB."""
         if not records:
             return 0
         rows = [_row_to_record(rec) for rec in records]
@@ -92,6 +98,7 @@ class LanceDBVectorStore:
         return len(rows)
 
     def _search_sync(self, query_vector: Sequence[float], limit: int) -> list[RetrievedPassage]:
+        """Synchronously execute a nearest-neighbor vector search."""
         table = self._get_table_sync()
         if table is None or limit <= 0:
             return []
@@ -99,6 +106,7 @@ class LanceDBVectorStore:
         return [_row_to_passage(row) for row in raw_rows]
 
     def _delete_sync(self, ids: Sequence[str]) -> int:
+        """Synchronously delete allowlisted record IDs from LanceDB."""
         table = self._get_table_sync()
         if table is None or not ids:
             return 0
@@ -112,12 +120,14 @@ class LanceDBVectorStore:
         return max(0, before - after)
 
     def _count_sync(self) -> int:
+        """Synchronously return the number of rows in the LanceDB table."""
         table = self._get_table_sync()
         if table is None:
             return 0
         return int(table.count_rows())
 
     async def upsert(self, records: Sequence[VectorRecord]) -> int:
+        """Upsert vector records on a worker thread."""
         return await asyncio.to_thread(self._upsert_sync, records)
 
     async def search(
@@ -126,10 +136,13 @@ class LanceDBVectorStore:
         *,
         limit: int = 5,
     ) -> list[RetrievedPassage]:
+        """Search for nearest passages on a worker thread."""
         return await asyncio.to_thread(self._search_sync, query_vector, limit)
 
     async def delete_by_ids(self, ids: Sequence[str]) -> int:
+        """Delete records matching ids on a worker thread."""
         return await asyncio.to_thread(self._delete_sync, ids)
 
     async def count(self) -> int:
+        """Return total stored record count on a worker thread."""
         return await asyncio.to_thread(self._count_sync)

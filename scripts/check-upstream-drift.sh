@@ -208,13 +208,53 @@ if not dependabot_path.is_file():
     add_error("Missing .github/dependabot.yml")
 else:
     dep_text = dependabot_path.read_text(encoding="utf-8")
-    found_ecosystems = set(re.findall(r'package-ecosystem:\s*["\']?([A-Za-z0-9_-]+)["\']?', dep_text))
     required_ecosystems = {"uv", "docker", "github-actions"}
+    eco_re = re.compile(r'^\s*(?:-\s*)?package-ecosystem:\s*["\']?([A-Za-z0-9_-]+)["\']?\s*(?:#.*)?$')
+    target_re = re.compile(r'^\s*target-branch:\s*["\']?([^"\'\s#]+)["\']?\s*(?:#.*)?$')
+    ecosystem_targets: dict[str, list[str]] = {}
+    current_eco: str | None = None
+    target_main_alt_count = 0
+    target_main_count = 0
+    for line_no, line in enumerate(dep_text.splitlines(), start=1):
+        eco_m = eco_re.match(line)
+        if eco_m:
+            current_eco = eco_m.group(1)
+            ecosystem_targets.setdefault(current_eco, [])
+            continue
+        tgt_m = target_re.match(line)
+        if tgt_m:
+            tgt = tgt_m.group(1)
+            if current_eco is not None:
+                ecosystem_targets[current_eco].append(tgt)
+            if tgt == "main-alt":
+                target_main_alt_count += 1
+            elif tgt == "main":
+                target_main_count += 1
+                add_error(f".github/dependabot.yml:{line_no} targets forbidden branch 'main'")
+            else:
+                add_error(
+                    f".github/dependabot.yml:{line_no} targets unexpected branch {tgt!r} (expected 'main-alt')"
+                )
+    found_ecosystems = set(ecosystem_targets)
     missing = sorted(required_ecosystems - found_ecosystems)
     if missing:
         add_error(f".github/dependabot.yml missing ecosystems: {', '.join(missing)}")
     else:
         add_note(f".github/dependabot.yml covers: {', '.join(sorted(found_ecosystems))}")
+    for eco in sorted(required_ecosystems & found_ecosystems):
+        tgts = ecosystem_targets[eco]
+        if tgts != ["main-alt"]:
+            add_error(
+                f".github/dependabot.yml ecosystem {eco!r} must set target-branch to 'main-alt' (got {tgts!r})"
+            )
+    if target_main_count == 0 and target_main_alt_count == len(required_ecosystems):
+        add_note(
+            f".github/dependabot.yml target-branch: 'main-alt' verified ({target_main_alt_count}/{len(required_ecosystems)} ecosystems, 0 'main')"
+        )
+    elif target_main_alt_count != len(required_ecosystems):
+        add_error(
+            f".github/dependabot.yml expected {len(required_ecosystems)} target-branch: 'main-alt' entries, found {target_main_alt_count}"
+        )
 
 # Workflow SHA-pinning & Node 24+ action policy
 LEGACY_MIN_MAJOR = {
@@ -270,7 +310,50 @@ else:
             if version_ref in {"main", "master", "HEAD"} or re.fullmatch(r"v[1-5]", version_ref):
                 if action_name in LEGACY_MIN_MAJOR:
                     add_error(f"{wf}:{line_no} legacy mutable/Node16-20 tag {ref}")
-        add_note(f"{wf}: {pinned_count} SHA-pinned action reference(s) verified")
+
+        # Verify workflow trigger branches: only target "main-alt", never "main"
+        branches_inline_re = re.compile(r"^(\s*)branches:\s*\[([^\]]*)\]\s*(?:#.*)?$")
+        branches_block_re = re.compile(r"^(\s*)branches:\s*(?:#.*)?$")
+        list_item_re = re.compile(r"^(\s*)-\s*([^#\s]+(?:\s+[^#\s]+)*)\s*(?:#.*)?$")
+        in_branches_indent: int | None = None
+        branch_refs_checked = 0
+        for line_no, line in enumerate(wf_text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if in_branches_indent is not None:
+                item_m = list_item_re.match(line)
+                if indent >= in_branches_indent and item_m:
+                    val = item_m.group(2).strip().strip("'\"")
+                    branch_refs_checked += 1
+                    if val == "main":
+                        add_error(f"{wf}:{line_no} branches: targets forbidden branch 'main'")
+                    elif val != "main-alt":
+                        add_error(
+                            f"{wf}:{line_no} branches: targets unexpected branch {val!r} (expected 'main-alt')"
+                        )
+                    continue
+                if indent <= in_branches_indent:
+                    in_branches_indent = None
+            inline_m = branches_inline_re.match(line)
+            if inline_m:
+                raw_items = [item.strip().strip("'\"") for item in inline_m.group(2).split(",")]
+                for val in (v for v in raw_items if v):
+                    branch_refs_checked += 1
+                    if val == "main":
+                        add_error(f"{wf}:{line_no} branches: targets forbidden branch 'main'")
+                    elif val != "main-alt":
+                        add_error(
+                            f"{wf}:{line_no} branches: targets unexpected branch {val!r} (expected 'main-alt')"
+                        )
+                continue
+            block_m = branches_block_re.match(line)
+            if block_m:
+                in_branches_indent = len(block_m.group(1))
+        add_note(
+            f"{wf}: {pinned_count} SHA-pinned action reference(s) verified, {branch_refs_checked} branch filter(s) checked"
+        )
 
 # models.toml static invariants
 models_path = ROOT / "models.toml"

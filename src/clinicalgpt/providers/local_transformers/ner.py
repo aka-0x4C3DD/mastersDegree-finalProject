@@ -30,6 +30,7 @@ class LocalBioNERProvider:
         hf_token: str | None = None,
         provider_id: str = "local_transformers_bioner",
     ) -> None:
+        """Initialize the lazy local BioNER provider with validated model entries."""
         if not entries:
             raise ValueError("At least one BioNER ModelEntry is required")
         self._entries = [validate_model_entry(entry) for entry in entries]
@@ -40,9 +41,11 @@ class LocalBioNERProvider:
 
     @property
     def provider_id(self) -> str:
+        """Return the identifier for this local BioNER provider."""
         return self._provider_id
 
     def _ensure_loaded(self) -> list[tuple[ModelEntry, Any]]:
+        """Lazily load all configured token-classification pipelines together."""
         require_local_torch()
         if self._pipelines:
             return self._pipelines
@@ -96,6 +99,7 @@ class LocalBioNERProvider:
         return self._pipelines
 
     def _extract_sync(self, text: str) -> list[MedicalEntity]:
+        """Run all loaded BioNER pipelines synchronously and collect entities."""
         entities: list[MedicalEntity] = []
         for entry, ner_pipe in self._ensure_loaded():
             raw_items = ner_pipe(text)
@@ -119,6 +123,7 @@ class LocalBioNERProvider:
         return entities
 
     async def extract_entities(self, text: str) -> list[MedicalEntity]:
+        """Extract biomedical named entities on a worker thread."""
         if not text.strip():
             return []
         try:
@@ -129,6 +134,7 @@ class LocalBioNERProvider:
             raise ProviderNotReadyError("Local BioNER extraction failed") from exc
 
     async def health(self) -> ProviderHealth:
+        """Report local BioNER readiness based on the local-torch extra."""
         installed = is_local_torch_installed()
         return ProviderHealth(
             provider_id=self._provider_id,
@@ -141,4 +147,5 @@ class LocalBioNERProvider:
         )
 
     async def aclose(self) -> None:
+        """Clear cached BioNER pipelines from memory."""
         self._pipelines.clear()

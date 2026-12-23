@@ -34,6 +34,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Attaches strict security headers and no-store cache controls on API routes."""
 
     def __init__(self, app: ASGIApp, *, enable_hsts: bool = True) -> None:
+        """Initialize the middleware with the static CSP policy and HSTS flag."""
         super().__init__(app)
         self._csp = build_csp_header()
         self._enable_hsts = enable_hsts
@@ -41,6 +42,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        """Attach CSP, framing, referrer, COOP/CORP, HSTS, and no-store headers."""
         response = await call_next(request)
         response.headers.setdefault("Content-Security-Policy", self._csp)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")

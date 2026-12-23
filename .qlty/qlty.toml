@@ -1,0 +1,90 @@
+# This configuration is used by both Qlty CLI and Qlty Cloud.
+#
+#     Qlty CLI -- Code quality toolkit for developers
+#     Qlty Cloud -- Fully automated Code Health Platform
+#
+# For a guide to configuration, visit https://qlty.sh/d/config
+# Or for a full reference, visit https://qlty.sh/d/qlty-toml
+config_version = "0"
+
+exclude_patterns = [
+  "*min.*",
+  "*_min.*",
+  "*-min.*",
+  "*.min.*",
+  "**/.mypy_cache/**",
+  "**/.pytest_cache/**",
+  "**/.ruff_cache/**",
+  "**/.yarn/**",
+  "**/*.d.ts",
+  "**/__pycache__/**",
+  "**/bower_components/**",
+  "**/build/**",
+  "**/cache/**",
+  "**/dist/**",
+  "**/generated/**",
+  "**/graphify-out/**",
+  "**/htmlcov/**",
+  "**/node_modules/**",
+  "**/vendor/**",
+  ".venv/**",
+  "src/clinicalgpt/static/vendor/**",
+]
+
+test_patterns = [
+  "tests/**",
+  "**/test/**",
+  "**/spec/**",
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/*_test.*",
+  "**/*_spec.*",
+  "**/test_*.*",
+  "**/spec_*.*",
+]
+
+[smells]
+mode = "comment"
+
+[[source]]
+name = "default"
+default = true
+
+# Scoped test-only Bandit triage (keeps src/** and scripts/** 100% strict,
+# and keeps dangerous Bandit rules like B102/B301/B307/B501/B506/B602 plus
+# ruff, osv-scanner, trufflehog, and ripgrep active on tests/**).
+[[triage]]
+match.rules = [
+  "bandit:B101",
+  "bandit:B104",
+  "bandit:B105",
+  "bandit:B106",
+  "bandit:B107",
+  "bandit:B108",
+  "bandit:B311",
+  "bandit:B404",
+  "bandit:B603",
+]
+match.file_patterns = ["tests/**"]
+set.ignored = true
+
+[[plugin]]
+name = "bandit"
+# Match uv.lock; Bandit 1.9.4 honors non-literal revision= keywords in B615.
+version = "1.9.4"
+
+[[plugin]]
+name = "osv-scanner"
+
+[[plugin]]
+name = "ripgrep"
+mode = "comment"
+
+[[plugin]]
+name = "ruff"
+drivers = [
+  "lint",
+]
+
+[[plugin]]
+name = "trufflehog"

@@ -45,6 +45,7 @@ from clinicalgpt.providers.mocks import (
 
 
 def _secret_str_or_none(value: object) -> str | None:
+    """Extract a stripped secret string or return None when absent or blank."""
     if value is None:
         return None
     getter = getattr(value, "get_secret_value", None)
@@ -53,10 +54,12 @@ def _secret_str_or_none(value: object) -> str | None:
 
 
 def _select_model_id(entry: ModelEntry) -> str:
+    """Return the router-specific model ID when set, otherwise the repo ID."""
     return entry.router_model_id or entry.repo_id
 
 
 def _load_profile(settings: Settings) -> ModelProfile:
+    """Load the configured models.toml manifest and return the active profile."""
     manifest = load_models_manifest(settings.models_manifest)
     return manifest.get_profile(settings.model_profile)
 

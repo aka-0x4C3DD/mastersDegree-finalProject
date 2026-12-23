@@ -27,6 +27,7 @@ class EncryptedEnvelope:
     ciphertext: bytes
 
     def to_blob(self) -> bytes:
+        """Serialize the envelope metadata and base64url fields as JSON bytes."""
         payload = {
             "v": 1,
             "kid": self.key_id,
@@ -37,6 +38,7 @@ class EncryptedEnvelope:
 
     @classmethod
     def from_blob(cls, blob: bytes) -> EncryptedEnvelope:
+        """Parse and validate a serialized JSON envelope blob."""
         try:
             raw = json.loads(blob.decode("utf-8"))
             if raw.get("v") != 1:
@@ -51,6 +53,7 @@ class EncryptedEnvelope:
 
 
 def _derive_subkey(master_key: bytes, key_id: str, user_id: str, record_id: str) -> bytes:
+    """Derive a per-user, per-record 32-byte subkey using HKDF-SHA256."""
     salt = f"clinicalgpt:{key_id}".encode()
     info = f"envelope:v1:{user_id}:{record_id}".encode()
     hkdf = HKDF(
@@ -63,6 +66,7 @@ def _derive_subkey(master_key: bytes, key_id: str, user_id: str, record_id: str)
 
 
 def _build_aad(key_id: str, user_id: str, record_id: str, purpose: str) -> bytes:
+    """Construct canonical AES-GCM associated data binding key, purpose, and IDs."""
     return f"v1|{key_id}|{purpose}|{user_id}|{record_id}".encode()
 
 
@@ -70,6 +74,7 @@ class EnvelopeCipher:
     """Multi-key AES-256-GCM cipher supporting HKDF subkeys and transparent key rotation."""
 
     def __init__(self, *, active_key_id: str, keyring: dict[str, bytes]) -> None:
+        """Validate keyring entries and select the active AES-256-GCM key ID."""
         if not active_key_id or active_key_id not in keyring:
             raise KeyringError(f"Active master key_id {active_key_id!r} missing from keyring")
         for kid, key in keyring.items():
@@ -80,6 +85,7 @@ class EnvelopeCipher:
 
     @property
     def active_key_id(self) -> str:
+        """Return the key identifier used for new encryptions."""
         return self._active_key_id
 
     def encrypt(
@@ -90,6 +96,7 @@ class EnvelopeCipher:
         record_id: str,
         purpose: str = "chat",
     ) -> EncryptedEnvelope:
+        """Encrypt plaintext with an HKDF-derived subkey and bound AAD."""
         master = self._keyring[self._active_key_id]
         subkey = _derive_subkey(master, self._active_key_id, user_id, record_id)
         nonce = os.urandom(12)
@@ -105,6 +112,7 @@ class EnvelopeCipher:
         record_id: str,
         purpose: str = "chat",
     ) -> bytes:
+        """Authenticate and decrypt an envelope bound to the caller's context."""
         master = self._keyring.get(envelope.key_id)
         if master is None:
             raise KeyringError(f"Unknown key_id {envelope.key_id!r}")

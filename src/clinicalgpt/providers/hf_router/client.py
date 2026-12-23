@@ -125,5 +125,6 @@ class HFRouterClients:
     inference_client: AsyncInferenceClient
 
     async def aclose(self) -> None:
+        """Close both the OpenAI and Hugging Face inference async clients."""
         await self.openai_client.close()
         await self.inference_client.close()  # type: ignore[no-untyped-call]

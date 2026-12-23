@@ -30,6 +30,7 @@ class HFRouterBioNERProvider:
         owns_client: bool = False,
         max_attempts: int = 3,
     ) -> None:
+        """Initialize the HF Inference BioNER adapter."""
         self._client = client
         self._model_id = model_id
         self._provider_id = provider_id
@@ -38,13 +39,16 @@ class HFRouterBioNERProvider:
 
     @property
     def provider_id(self) -> str:
+        """Return the identifier reported on extracted entities and health checks."""
         return self._provider_id
 
     async def extract_entities(self, text: str) -> list[MedicalEntity]:
+        """Run remote token classification and map spans to MedicalEntity records."""
         if not text.strip():
             return []
 
         async def _call() -> Any:
+            """Invoke the remote token_classification endpoint."""
             return await self._client.token_classification(
                 text,
                 model=self._model_id,
@@ -84,6 +88,7 @@ class HFRouterBioNERProvider:
         return entities
 
     async def health(self) -> ProviderHealth:
+        """Return readiness metadata for the BioNER provider."""
         return ProviderHealth(
             provider_id=self._provider_id,
             role="bioner",
@@ -93,6 +98,7 @@ class HFRouterBioNERProvider:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()  # type: ignore[no-untyped-call]
 
@@ -108,6 +114,7 @@ class HFRouterVisionProvider:
         owns_client: bool = False,
         max_attempts: int = 3,
     ) -> None:
+        """Initialize the HF Inference zero-shot medical vision adapter."""
         self._client = client
         self._model_id = model_id
         self._owns_client = owns_client
@@ -115,6 +122,7 @@ class HFRouterVisionProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured vision model identifier."""
         return self._model_id
 
     async def classify_modality(
@@ -123,9 +131,11 @@ class HFRouterVisionProvider:
         *,
         candidate_labels: Sequence[str] | None = None,
     ) -> ModalityPrediction:
+        """Classify image bytes against candidate medical imaging modality labels."""
         labels = list(candidate_labels) if candidate_labels else list(DEFAULT_MODALITY_LABELS)
 
         async def _call() -> Any:
+            """Invoke the remote zero_shot_image_classification endpoint."""
             return await self._client.zero_shot_image_classification(
                 image_bytes,
                 candidate_labels=labels,
@@ -161,6 +171,7 @@ class HFRouterVisionProvider:
         )
 
     async def health(self) -> ProviderHealth:
+        """Return readiness metadata for the vision provider."""
         return ProviderHealth(
             provider_id="hf_inference_vision",
             role="vision",
@@ -170,5 +181,6 @@ class HFRouterVisionProvider:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()  # type: ignore[no-untyped-call]

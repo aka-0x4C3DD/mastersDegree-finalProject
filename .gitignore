@@ -21,10 +21,12 @@ build/
 .coverage
 .coverage.*
 coverage.xml
+coverage.lcov
 htmlcov/
 *.cover
 .tox/
 .cache/
+graphify-out/
 
 # IDE & OS artifacts
 .idea/

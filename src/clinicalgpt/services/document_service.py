@@ -66,6 +66,7 @@ class DocumentService:
         term_service: TermService | None = None,
         is_remote_mode: bool = False,
     ) -> None:
+        """Initialize the document ingestion service with config and optional providers."""
         self._config = upload_config
         self._ocr = ocr_provider
         self._vision = vision_provider
@@ -80,6 +81,7 @@ class DocumentService:
         declared_content_type: str | None = None,
         request_id: str | None = None,
     ) -> DocumentAnalysisResponse:
+        """Validate, parse, OCR, classify, and analyze an uploaded document or image."""
         rid = request_id or uuid.uuid4().hex
         allow_office = is_office_extra_installed()
         validated = validate_upload(

@@ -60,6 +60,7 @@ class RetrievalService:
         embedding_provider: EmbeddingProvider | None = None,
         reranker_provider: RerankerProvider | None = None,
     ) -> None:
+        """Initialize the hybrid retrieval service with connectors and optional rankers."""
         self._connectors = {c.source_type: c for c in connectors}
         self._vector_store = vector_store
         self._embedding = embedding_provider
@@ -82,6 +83,7 @@ class RetrievalService:
         keywords: Sequence[str],
         max_results: int,
     ) -> list[RetrievedPassage]:
+        """Query a single connector and return an empty list on error."""
         try:
             return await connector.search(keywords, max_results=max_results)
         except EgressError as exc:

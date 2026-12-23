@@ -25,6 +25,7 @@ class LocalTransformersLLMProvider:
     """Lazy-loading local AutoModelForCausalLM provider using safe pinned safetensors."""
 
     def __init__(self, *, entry: ModelEntry, hf_token: str | None = None) -> None:
+        """Initialize the lazy local causal LLM provider with a validated model entry."""
         self._entry = validate_model_entry(entry)
         self._hf_token = hf_token
         self._model: Any = None
@@ -33,13 +34,16 @@ class LocalTransformersLLMProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured Hugging Face repository identifier."""
         return self._entry.repo_id
 
     @property
     def backend_mode(self) -> str:
+        """Return the backend mode identifier for local Transformers."""
         return "local_transformers"
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
+        """Lazily load and cache the causal LM model and tokenizer."""
         require_local_torch()
         if self._model is not None and self._tokenizer is not None:
             return self._model, self._tokenizer
@@ -87,6 +91,7 @@ class LocalTransformersLLMProvider:
         max_tokens: int,
         temperature: float,
     ) -> str:
+        """Run chat-templated generation synchronously and return only new tokens."""
         import torch
 
         model, tokenizer = self._ensure_loaded()
@@ -129,6 +134,7 @@ class LocalTransformersLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> str:
+        """Generate a completion on a worker thread from structured chat messages."""
         if not messages:
             raise ValueError("messages must not be empty")
         try:
@@ -150,6 +156,7 @@ class LocalTransformersLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> AsyncIterator[str]:
+        """Yield words from a generated response as an async stream."""
         text = await self.generate(messages, max_tokens=max_tokens, temperature=temperature)
         if text:
             words = text.split(" ")
@@ -157,6 +164,7 @@ class LocalTransformersLLMProvider:
                 yield f"{word}{' ' if idx < len(words) - 1 else ''}"
 
     async def health(self) -> ProviderHealth:
+        """Report local LLM readiness based on the local-torch extra."""
         installed = is_local_torch_installed()
         return ProviderHealth(
             provider_id="local_transformers_llm",
@@ -169,5 +177,6 @@ class LocalTransformersLLMProvider:
         )
 
     async def aclose(self) -> None:
+        """Release references to the loaded model and tokenizer."""
         self._model = None
         self._tokenizer = None

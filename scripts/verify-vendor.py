@@ -34,6 +34,7 @@ class _StaticHTMLInspector(HTMLParser):
     """HTML5-aware static inspector for CSP, inline script/style, and asset invariants."""
 
     def __init__(self, rel: Path, errors: list[str]) -> None:
+        """Initialize the HTML inspector for a relative path and shared error list."""
         super().__init__(convert_charrefs=True)
         self._rel = rel
         self._errors = errors
@@ -48,6 +49,7 @@ class _StaticHTMLInspector(HTMLParser):
         *,
         self_closing: bool,
     ) -> None:
+        """Validate a single HTML tag for forbidden inline styles, handlers, and scripts."""
         tag_lower = tag.lower()
         if tag_lower == "style":
             self._errors.append(f"Inline <style> tag found in {self._rel}")
@@ -76,16 +78,20 @@ class _StaticHTMLInspector(HTMLParser):
                 self._script_chunks = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Inspect an opening HTML tag."""
         self._inspect_tag(tag, attrs, self_closing=False)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Inspect a self-closing HTML tag."""
         self._inspect_tag(tag, attrs, self_closing=True)
 
     def handle_data(self, data: str) -> None:
+        """Accumulate text content found inside an open script element."""
         if self._in_script:
             self._script_chunks.append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        """Verify that closed script tags have empty bodies."""
         if tag.lower() == "script" and self._in_script:
             if "".join(self._script_chunks).strip():
                 self._errors.append(f"Non-empty inline <script> body found in {self._rel}")
@@ -93,17 +99,20 @@ class _StaticHTMLInspector(HTMLParser):
             self._script_chunks = []
 
     def finalize(self) -> None:
+        """Flush parser state and report any unclosed script tag."""
         self.close()
         if self._in_script:
             self._errors.append(f"Unclosed <script> tag found in {self._rel}")
 
 
 def compute_sha384(path: Path) -> str:
+    """Return the SRI-formatted base64 SHA-384 digest for a file."""
     digest = hashlib.sha384(path.read_bytes()).digest()
     return "sha384-" + base64.b64encode(digest).decode("ascii")
 
 
 def verify_manifest(errors: list[str]) -> set[Path]:
+    """Validate vendor-manifest.json entries, SHA-384 hashes, and Font Awesome webfonts."""
     expected_files: set[Path] = set()
     if not MANIFEST_PATH.is_file():
         errors.append(f"Missing vendor manifest: {MANIFEST_PATH}")
@@ -192,6 +201,7 @@ def verify_manifest(errors: list[str]) -> set[Path]:
 
 
 def verify_app_sources(errors: list[str]) -> None:
+    """Scan frontend HTML, CSS, and JS files for CSP, URL, storage, and sink violations."""
     targets = [
         STATIC_ROOT / "index.html",
         STATIC_ROOT / "css" / "style.css",
@@ -242,6 +252,7 @@ def verify_app_sources(errors: list[str]) -> None:
 
 
 def main() -> int:
+    """Run manifest and frontend source verification and return a process exit code."""
     errors: list[str] = []
     verified_files = verify_manifest(errors)
     verify_app_sources(errors)

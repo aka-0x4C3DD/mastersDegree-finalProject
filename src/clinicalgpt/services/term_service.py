@@ -30,15 +30,18 @@ class TermService:
     """Orchestrates BioNERProvider extraction with normalization and span deduplication."""
 
     def __init__(self, bioner: BioNERProvider) -> None:
+        """Initialize the term service with the backing BioNER provider."""
         self._bioner = bioner
 
     async def extract_entities(self, text: str) -> list[MedicalEntity]:
+        """Extract and deduplicate biomedical entities from non-blank text."""
         if not text.strip():
             return []
         raw = await self._bioner.extract_entities(text)
         return deduplicate_entities(raw)
 
     async def analyze(self, text: str, *, request_id: str | None = None) -> TermsResponse:
+        """Run entity extraction and wrap results in a TermsResponse payload."""
         rid = request_id or uuid.uuid4().hex
         entities = await self.extract_entities(text)
         return TermsResponse(

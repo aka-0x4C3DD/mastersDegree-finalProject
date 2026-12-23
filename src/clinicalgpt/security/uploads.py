@@ -73,6 +73,7 @@ def sanitize_filename(filename: str) -> str:
 
 
 def _looks_like_text(data: bytes) -> bool:
+    """Return True when bytes contain no NUL byte and decode strictly as UTF-8."""
     if b"\x00" in data:
         return False
     try:
@@ -83,6 +84,7 @@ def _looks_like_text(data: bytes) -> bool:
 
 
 def _check_json_depth(value: object, max_depth: int, _depth: int = 0) -> None:
+    """Raise UploadValidationError if parsed JSON exceeds max_depth nesting."""
     if _depth > max_depth:
         raise UploadValidationError(f"JSON nesting exceeds maximum depth of {max_depth}")
     if isinstance(value, dict):
@@ -94,6 +96,7 @@ def _check_json_depth(value: object, max_depth: int, _depth: int = 0) -> None:
 
 
 def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
+    """Verify image integrity and enforce pixel-count limits against bombs."""
     try:
         with Image.open(io.BytesIO(data)) as img:
             width, height = img.size
@@ -120,6 +123,7 @@ def _validate_office_zip(
     *,
     max_entries: int = 2000,
 ) -> None:
+    """Validate Office ZIP archive magic bytes, entry paths, and uncompressed size."""
     if not data.startswith(_ZIP_MAGIC):
         raise UploadValidationError(f"File extension {ext} does not match Office ZIP magic bytes")
     required_prefix = {".docx": "word/", ".pptx": "ppt/", ".xlsx": "xl/"}[ext]

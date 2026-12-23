@@ -55,8 +55,11 @@ def _run_drift_python(
     (tmp_path / ".github" / "dependabot.yml").write_text(
         "updates:\n"
         '  - package-ecosystem: "uv"\n'
+        '    target-branch: "main-alt"\n'
         '  - package-ecosystem: "docker"\n'
-        '  - package-ecosystem: "github-actions"\n',
+        '    target-branch: "main-alt"\n'
+        '  - package-ecosystem: "github-actions"\n'
+        '    target-branch: "main-alt"\n',
         encoding="utf-8",
     )
     (gh_wf / "ci.yml").write_text(

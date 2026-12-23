@@ -36,6 +36,7 @@ class MockLLMProvider:
         ready: bool = True,
         canned_answer: str | None = None,
     ) -> None:
+        """Initialize the deterministic mock LLM provider."""
         self._model_id = model_id
         self._backend_mode = backend_mode
         self._ready = ready
@@ -44,13 +45,16 @@ class MockLLMProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the mock LLM model identifier."""
         return self._model_id
 
     @property
     def backend_mode(self) -> str:
+        """Return the mock backend mode identifier."""
         return self._backend_mode
 
     def _build_reply(self, messages: Sequence[ChatMessage]) -> str:
+        """Record input messages and return a canned or synthetic educational reply."""
         self.last_messages = list(messages)
         if self._canned_answer is not None:
             return self._canned_answer
@@ -75,6 +79,7 @@ class MockLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> str:
+        """Return the complete deterministic mock reply."""
         del max_tokens, temperature
         return self._build_reply(messages)
 
@@ -85,6 +90,7 @@ class MockLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> AsyncIterator[str]:
+        """Yield the deterministic mock reply one word at a time."""
         del max_tokens, temperature
         reply = self._build_reply(messages)
         words = reply.split(" ")
@@ -93,6 +99,7 @@ class MockLLMProvider:
             yield f"{word}{suffix}"
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock LLM."""
         return ProviderHealth(
             provider_id="mock_llm",
             role="llm",
@@ -102,6 +109,7 @@ class MockLLMProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock LLM provider."""
         return None
 
 
@@ -109,11 +117,13 @@ class MockDocumentOCRProvider:
     """Deterministic OCR provider returning synthetic text and optional tables."""
 
     def __init__(self, *, model_id: str = "mock/granite-docling", ready: bool = True) -> None:
+        """Initialize the deterministic mock OCR provider."""
         self._model_id = model_id
         self._ready = ready
 
     @property
     def model_id(self) -> str:
+        """Return the mock OCR model identifier."""
         return self._model_id
 
     async def extract_pdf(
@@ -123,6 +133,7 @@ class MockDocumentOCRProvider:
         max_pages: int = 20,
         dpi: int = 150,
     ) -> list[OCRPageResult]:
+        """Return deterministic synthetic PDF extraction output with a sample table."""
         del dpi
         page_count = min(max_pages, 1)
         digest = hashlib.sha256(pdf_bytes).hexdigest()[:8]
@@ -148,6 +159,7 @@ class MockDocumentOCRProvider:
         ]
 
     async def ocr_image(self, image_bytes: bytes, *, page_number: int = 1) -> OCRPageResult:
+        """Return deterministic synthetic OCR text keyed by image SHA-256 prefix."""
         digest = hashlib.sha256(image_bytes).hexdigest()[:8]
         return OCRPageResult(
             page_number=page_number,
@@ -157,6 +169,7 @@ class MockDocumentOCRProvider:
         )
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock OCR provider."""
         return ProviderHealth(
             provider_id="mock_ocr",
             role="ocr",
@@ -166,6 +179,7 @@ class MockDocumentOCRProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock OCR provider."""
         return None
 
 
@@ -173,11 +187,13 @@ class MockMedicalVisionProvider:
     """Deterministic medical image modality classifier."""
 
     def __init__(self, *, model_id: str = "mock/medsiglip-448", ready: bool = True) -> None:
+        """Initialize the deterministic mock medical vision provider."""
         self._model_id = model_id
         self._ready = ready
 
     @property
     def model_id(self) -> str:
+        """Return the mock vision model identifier."""
         return self._model_id
 
     async def classify_modality(
@@ -186,6 +202,7 @@ class MockMedicalVisionProvider:
         *,
         candidate_labels: Sequence[str] | None = None,
     ) -> ModalityPrediction:
+        """Deterministically pick a modality label from the image SHA-256 hash."""
         labels = list(candidate_labels) if candidate_labels else list(DEFAULT_MODALITY_LABELS)
         idx = int.from_bytes(hashlib.sha256(image_bytes).digest()[:2], "big") % len(labels)
         chosen = labels[idx]
@@ -198,6 +215,7 @@ class MockMedicalVisionProvider:
         )
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock vision provider."""
         return ProviderHealth(
             provider_id="mock_vision",
             role="vision",
@@ -207,6 +225,7 @@ class MockMedicalVisionProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock vision provider."""
         return None
 
 
@@ -214,14 +233,17 @@ class MockBioNERProvider:
     """Deterministic mock BioNER provider returning simple token-based test spans."""
 
     def __init__(self, *, provider_id: str = "mock_bioner", ready: bool = True) -> None:
+        """Initialize the deterministic mock BioNER provider."""
         self._provider_id = provider_id
         self._ready = ready
 
     @property
     def provider_id(self) -> str:
+        """Return the mock BioNER provider identifier."""
         return self._provider_id
 
     async def extract_entities(self, text: str) -> list[MedicalEntity]:
+        """Extract synthetic regex-matched term spans for offline tests."""
         entities: list[MedicalEntity] = []
         # Deterministic synthetic matcher for capitalized/known test tokens only (not clinical NER)
         for match in re.finditer(
@@ -244,6 +266,7 @@ class MockBioNERProvider:
         return entities
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock BioNER provider."""
         return ProviderHealth(
             provider_id=self._provider_id,
             role="bioner",
@@ -253,6 +276,7 @@ class MockBioNERProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock BioNER provider."""
         return None
 
 
@@ -266,15 +290,18 @@ class MockEmbeddingProvider:
         dimensions: int = 32,
         ready: bool = True,
     ) -> None:
+        """Initialize the deterministic mock embedding provider."""
         self._model_id = model_id
         self._dimensions = dimensions
         self._ready = ready
 
     @property
     def model_id(self) -> str:
+        """Return the mock embedding model identifier."""
         return self._model_id
 
     def _vectorize(self, text: str) -> list[float]:
+        """Project tokens via SHA-256 hashing into a unit-norm vector."""
         vec = [0.0] * self._dimensions
         tokens = _TOKEN_RE.findall(text.lower())
         if not tokens:
@@ -289,10 +316,12 @@ class MockEmbeddingProvider:
         return [v / norm for v in vec]
 
     async def embed(self, texts: Sequence[str], *, is_query: bool = False) -> list[list[float]]:
+        """Return deterministic hash-projected embedding vectors for each text."""
         del is_query
         return [self._vectorize(text) for text in texts]
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock embedding provider."""
         return ProviderHealth(
             provider_id="mock_embedding",
             role="embedding",
@@ -302,6 +331,7 @@ class MockEmbeddingProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock embedding provider."""
         return None
 
 
@@ -309,11 +339,13 @@ class MockRerankerProvider:
     """Deterministic lexical-overlap reranker for offline testing."""
 
     def __init__(self, *, model_id: str = "mock/bge-reranker-v2-m3", ready: bool = True) -> None:
+        """Initialize the deterministic mock reranker provider."""
         self._model_id = model_id
         self._ready = ready
 
     @property
     def model_id(self) -> str:
+        """Return the mock reranker model identifier."""
         return self._model_id
 
     async def rerank(
@@ -323,6 +355,7 @@ class MockRerankerProvider:
         *,
         top_k: int | None = None,
     ) -> list[tuple[int, float]]:
+        """Rank documents by fractional token overlap with the query."""
         q_tokens = set(_TOKEN_RE.findall(query.lower()))
         scored: list[tuple[int, float]] = []
         for idx, doc in enumerate(documents):
@@ -334,6 +367,7 @@ class MockRerankerProvider:
         return scored[:top_k] if top_k is not None else scored
 
     async def health(self) -> ProviderHealth:
+        """Return the configured readiness snapshot for the mock reranker provider."""
         return ProviderHealth(
             provider_id="mock_reranker",
             role="reranker",
@@ -343,6 +377,7 @@ class MockRerankerProvider:
         )
 
     async def aclose(self) -> None:
+        """No-op close hook for the mock reranker provider."""
         return None
 
 

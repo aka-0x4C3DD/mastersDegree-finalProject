@@ -64,6 +64,7 @@ class ModelEntry(BaseModel):
     @field_validator("repo_id")
     @classmethod
     def _validate_repo_id(cls, value: str) -> str:
+        """Validate that repo_id uses the owner/name Hugging Face format."""
         if not _REPO_ID_RE.fullmatch(value):
             raise ValueError(f"Invalid Hugging Face repo_id: {value!r}")
         return value
@@ -71,6 +72,7 @@ class ModelEntry(BaseModel):
     @field_validator("revision")
     @classmethod
     def _validate_revision_sha(cls, value: str) -> str:
+        """Require an immutable 40-character lowercase hex commit SHA revision."""
         if not _SHA40_RE.fullmatch(value):
             raise ValueError(
                 f"Model revision must be an immutable 40-char lowercase hex SHA, got {value!r}"
@@ -80,6 +82,7 @@ class ModelEntry(BaseModel):
     @field_validator("safetensors")
     @classmethod
     def _require_safetensors(cls, value: bool) -> bool:
+        """Reject model entries that do not use safetensors weights."""
         if not value:
             raise ValueError("safetensors=True is mandatory; pickle weights are prohibited")
         return value
@@ -87,6 +90,7 @@ class ModelEntry(BaseModel):
     @field_validator("trust_remote_code")
     @classmethod
     def _forbid_trust_remote_code(cls, value: bool) -> bool:
+        """Reject model entries that enable trust_remote_code."""
         if value:
             raise ValueError("trust_remote_code=True is prohibited by security policy")
         return value
@@ -116,6 +120,7 @@ class ModelsManifest(BaseModel):
     profiles: dict[str, ModelProfile] = Field(min_length=1)
 
     def get_profile(self, name: str | None = None) -> ModelProfile:
+        """Return the named model profile or the manifest default profile."""
         profile_name = name or self.default_profile
         if profile_name not in self.profiles:
             raise KeyError(

@@ -29,6 +29,7 @@ def session_cookie_name(*, secure: bool) -> str:
 
 
 def csrf_cookie_name(*, secure: bool) -> str:
+    """Return the CSRF cookie name, using the __Host- prefix on HTTPS."""
     return f"__Host-{CSRF_COOKIE_BASE}" if secure else CSRF_COOKIE_BASE
 
 
@@ -73,6 +74,7 @@ def clear_session_cookies(response: Response, *, secure: bool) -> None:
 
 
 def _normalize_host_header(host_header: str) -> str:
+    """Extract a lowercased hostname without port or IPv6 brackets."""
     raw = host_header.strip().lower()
     if raw.startswith("["):
         end = raw.find("]")
@@ -84,12 +86,14 @@ class HostAllowlistMiddleware(BaseHTTPMiddleware):
     """Rejects unexpected Host headers to defeat DNS rebinding attacks."""
 
     def __init__(self, app: ASGIApp, allowed_hosts: tuple[str, ...]) -> None:
+        """Initialize the middleware with a normalized set of allowed hostnames."""
         super().__init__(app)
         self._allowed = {h.strip().lower().strip("[]") for h in allowed_hosts if h.strip()}
 
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        """Block requests whose Host header is missing or not in the allowlist."""
         host_header = request.headers.get("host", "")
         hostname = _normalize_host_header(host_header)
         if not hostname or hostname not in self._allowed:
@@ -101,14 +105,17 @@ class HostAllowlistMiddleware(BaseHTTPMiddleware):
 
 
 def _get_settings_from_app(request: Request) -> Settings:
+    """Fetch application Settings from FastAPI app.state."""
     return request.app.state.settings  # type: ignore[no-any-return]
 
 
 def _get_session_store_from_app(request: Request) -> SessionStore:
+    """Fetch the SessionStore from FastAPI app.state."""
     return request.app.state.session_store  # type: ignore[no-any-return]
 
 
 def _extract_session_id(request: Request, *, secure: bool) -> str | None:
+    """Extract the active session ID cookie value from the request."""
     sid = request.cookies.get(session_cookie_name(secure=secure))
     if sid:
         return sid
@@ -128,6 +135,7 @@ def get_optional_session(request: Request) -> SessionRecord | None:
 
 
 def _origin_matches_allowlist(origin: str, allowed_origins: tuple[str, ...]) -> bool:
+    """Return True when the normalized HTTP(S) Origin exactly matches an allowed entry."""
     parsed = urlsplit(origin.strip())
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         return False
@@ -219,6 +227,7 @@ def require_role(
     def _dependency(
         principal: UserPrincipal = Depends(get_current_principal),  # noqa: B008
     ) -> UserPrincipal:
+        """Raise HTTP 403 unless the current principal holds the required role."""
         if not principal.has_role(required):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

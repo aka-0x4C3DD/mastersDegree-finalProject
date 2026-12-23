@@ -1,0 +1,55 @@
+codecov:
+  require_ci_to_pass: true
+  notify:
+    wait_for_ci: true
+
+coverage:
+  precision: 2
+  round: down
+  range: "90...100"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 0.5%
+    patch:
+      default:
+        target: 95%
+        informational: true
+
+comment:
+  layout: "condensed_header, diff, flags, components"
+  behavior: default
+  require_changes: true
+
+component_management:
+  individual_components:
+    - component_id: api
+      name: api
+      paths:
+        - src/clinicalgpt/api/**
+    - component_id: config
+      name: config
+      paths:
+        - src/clinicalgpt/config/**
+    - component_id: providers
+      name: providers
+      paths:
+        - src/clinicalgpt/providers/**
+    - component_id: schemas
+      name: schemas
+      paths:
+        - src/clinicalgpt/schemas/**
+    - component_id: security
+      name: security
+      paths:
+        - src/clinicalgpt/security/**
+    - component_id: services
+      name: services
+      paths:
+        - src/clinicalgpt/services/**
+
+ignore:
+  - "tests/**"
+  - "scripts/**"
+  - "src/clinicalgpt/static/vendor/**"

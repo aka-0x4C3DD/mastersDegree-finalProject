@@ -66,11 +66,13 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         rate_limiter: BoundedRateLimiter,
         trust_proxy_headers: bool = False,
     ) -> None:
+        """Initialize the middleware with a bounded rate limiter and proxy trust flag."""
         super().__init__(app)
         self._limiter = rate_limiter
         self._trust_proxy_headers = trust_proxy_headers
 
     def _client_key(self, request: Request) -> str:
+        """Return the client address used as the rate-limiter bucket key."""
         if self._trust_proxy_headers:
             forwarded = request.headers.get("x-forwarded-for", "")
             first_ip = forwarded.split(",", 1)[0].strip()
@@ -81,6 +83,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        """Attach a request ID, enforce API rate limits, and emit sanitized access logs."""
         req_id = uuid.uuid4().hex
         set_request_id(req_id)
         started = time.monotonic()
@@ -125,6 +128,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 def _build_stores(settings: Settings) -> tuple[SessionStore, ChatStore]:
+    """Construct ephemeral or encrypted SQLite session and chat stores."""
     if not settings.chat_persistence.enabled:
         return InMemorySessionStore(), EphemeralChatStore()
     keyring = settings.security.resolve_keyring_bytes()
@@ -142,6 +146,7 @@ def _build_retrieval_service(
     providers: ProviderRegistry,
     egress: SafeEgressClient | None,
 ) -> RetrievalService:
+    """Construct the RetrievalService with mock or official medical connectors."""
     if settings.execution_mode == ExecutionMode.MOCK:
         return RetrievalService(
             connectors=(),
@@ -175,9 +180,12 @@ def _build_retrieval_service(
 
 
 def _register_exception_handlers(app: FastAPI) -> None:
+    """Register sanitized JSON exception handlers on the FastAPI app."""
+
     @app.exception_handler(HTTPException)
     @app.exception_handler(StarletteHTTPException)
     async def _http_exc_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Return a structured JSON error for HTTP exceptions."""
         del request
         from clinicalgpt.security.logging import get_request_id
 
@@ -194,6 +202,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     async def _validation_exc_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        """Return a sanitized 422 response for request validation errors."""
         del request, exc
         from clinicalgpt.security.logging import get_request_id
 
@@ -211,6 +220,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     async def _provider_not_ready_handler(
         request: Request, exc: ProviderNotReadyError
     ) -> JSONResponse:
+        """Return a 503 response when a required model provider is unavailable."""
         del request
         from clinicalgpt.security.logging import get_request_id
 
@@ -227,6 +237,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unhandled_exc_handler(request: Request, exc: Exception) -> JSONResponse:
+        """Return a generic 500 response without leaking exception details."""
         del request
         from clinicalgpt.security.logging import get_request_id
 
@@ -320,6 +331,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        """Close owned providers, egress client, OIDC client, and stores on shutdown."""
         try:
             yield
         finally:
@@ -395,6 +407,7 @@ def create_app(
 
             @app.get("/", include_in_schema=False)
             async def serve_index() -> FileResponse:
+                """Serve the single-page frontend index.html file."""
                 return FileResponse(str(index_file))
 
     return app
@@ -404,6 +417,7 @@ _default_app: FastAPI | None = None
 
 
 def __getattr__(name: str) -> FastAPI:
+    """Lazily instantiate the default FastAPI app when accessed as module attribute."""
     global _default_app
     if name == "app":
         if _default_app is None:

@@ -1,0 +1,17 @@
+---
+engines:
+  bandit:
+    enabled: true
+    exclude_paths:
+      - "tests/**"
+metric:
+  exclude_paths:
+    - "tests/**"
+duplication:
+  exclude_paths:
+    - "tests/**"
+exclude_paths:
+  - "src/clinicalgpt/static/vendor/**"
+  - "graphify-out/**"
+  - ".qlty/**"
+  - ".venv/**"

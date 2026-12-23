@@ -22,15 +22,23 @@ class VectorRecord:
 class VectorStore(Protocol):
     """Minimal upsert/search/delete interface over dense vectors."""
 
-    async def upsert(self, records: Sequence[VectorRecord]) -> int: ...
+    async def upsert(self, records: Sequence[VectorRecord]) -> int:
+        """Insert or replace embedded records and return the count written."""
+        ...
 
     async def search(
         self,
         query_vector: Sequence[float],
         *,
         limit: int = 5,
-    ) -> list[RetrievedPassage]: ...
+    ) -> list[RetrievedPassage]:
+        """Return up to limit passages closest to query_vector."""
+        ...
 
-    async def delete_by_ids(self, ids: Sequence[str]) -> int: ...
+    async def delete_by_ids(self, ids: Sequence[str]) -> int:
+        """Delete stored records matching ids and return the count removed."""
+        ...
 
-    async def count(self) -> int: ...
+    async def count(self) -> int:
+        """Return the total number of stored records."""
+        ...

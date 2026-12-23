@@ -18,6 +18,7 @@ class BoundedRateLimiter:
         window_seconds: float = 60.0,
         max_clients: int = 4096,
     ) -> None:
+        """Validate window parameters and initialize the bounded LRU bucket table."""
         if max_requests < 1:
             raise ValueError("max_requests must be >= 1")
         if window_seconds <= 0:

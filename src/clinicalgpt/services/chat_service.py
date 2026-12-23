@@ -61,6 +61,7 @@ def _ground_citations(
     passages: Sequence[RetrievedPassage],
     answer: str,
 ) -> tuple[list[Citation], list[str]]:
+    """Build provenance citations and separate verified from unverified IDs."""
     allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
     verified_ids, unverified_ids = verify_cited_ids(answer, allowed_ids)
     verified_set = {vid.lower() for vid in verified_ids}
@@ -81,6 +82,7 @@ def _ground_citations(
 
 
 def _format_passages_block(passages: Sequence[RetrievedPassage]) -> str:
+    """Render retrieved passages as a labeled plain-text context block."""
     return "\n\n".join(f"[{p.id}] {p.title}\n{p.content}" for p in passages)
 
 
@@ -98,6 +100,7 @@ class ChatService:
         is_remote_mode: bool = False,
         search_web_default: bool = False,
     ) -> None:
+        """Initialize the chat orchestration service with providers and safety config."""
         self._llm = llm
         self._retrieval = retrieval_service
         self._terms = term_service
@@ -107,6 +110,7 @@ class ChatService:
         self._search_web_default = search_web_default
 
     async def _rewrite_keywords(self, query: str) -> list[str]:
+        """Use the LLM to extract bounded, de-identified biomedical search keywords."""
         rewrite_messages = [
             ChatMessage(role="system", content=_KEYWORD_SYSTEM_PROMPT),
             ChatMessage(role="user", content=query),
@@ -119,6 +123,7 @@ class ChatService:
             return []
 
     def _can_persist(self, principal: UserPrincipal, req: ChatRequest) -> bool:
+        """Return True only when opt-in, config, store, and OIDC auth allow saving."""
         return bool(
             req.persist
             and self._persistence_cfg.enabled
@@ -132,6 +137,7 @@ class ChatService:
         req: ChatRequest,
         passages: Sequence[RetrievedPassage],
     ) -> list[ChatMessage]:
+        """Build structured system, history, wrapped context, and user messages."""
         messages: list[ChatMessage] = [ChatMessage(role="system", content=build_system_guard())]
         messages.extend(
             ChatMessage(role=hist_msg.role, content=hist_msg.content)
@@ -160,6 +166,7 @@ class ChatService:
         conversation_id: str,
         answer: str,
     ) -> bool:
+        """Persist the completed user/assistant turn when persistence is permitted."""
         if not self._can_persist(principal, req) or self._chat_store is None:
             return False
         # Client history is bounded model context and can include unsaved turns.
@@ -182,6 +189,7 @@ class ChatService:
     async def _prepare_context(
         self, req: ChatRequest
     ) -> tuple[list[str], list[RetrievedPassage], list[str]]:
+        """Optionally rewrite query keywords and retrieve supporting literature passages."""
         should_search = (
             req.search_web if "search_web" in req.model_fields_set else self._search_web_default
         )
@@ -194,6 +202,7 @@ class ChatService:
         return keywords, passages, []
 
     async def _extract_optional_terms(self, query: str) -> tuple[list[MedicalEntity], list[str]]:
+        """Extract medical entities when configured, degrading gracefully if unavailable."""
         if self._terms is None:
             return [], []
         try:
@@ -211,6 +220,7 @@ class ChatService:
         principal: UserPrincipal,
         request_id: str | None = None,
     ) -> ChatResponse:
+        """Execute a complete non-streaming chat turn with safety and citation checks."""
         started = time.monotonic()
         rid = request_id or uuid.uuid4().hex
         conversation_id = req.conversation_id or uuid.uuid4().hex
@@ -272,6 +282,7 @@ class ChatService:
         principal: UserPrincipal,
         request_id: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
+        """Yield structured SSE events for safety checks, tokens, citations, and completion."""
         started = time.monotonic()
         rid = request_id or uuid.uuid4().hex
         conversation_id = req.conversation_id or uuid.uuid4().hex

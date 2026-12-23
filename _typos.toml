@@ -1,0 +1,6 @@
+[files]
+extend-exclude = [
+  "src/clinicalgpt/static/vendor/**",
+  "graphify-out/**",
+  ".qlty/**",
+]

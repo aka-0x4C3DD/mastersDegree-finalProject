@@ -85,6 +85,7 @@ class RedactingJsonFormatter(logging.Formatter):
     """Formats log records as single-line JSON with allowlisted fields only."""
 
     def format(self, record: logging.LogRecord) -> str:
+        """Serialize a log record to redacted single-line JSON with allowlisted fields."""
         payload: dict[str, Any] = {
             "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,
@@ -116,6 +117,7 @@ class PHIRedactionFilter(logging.Filter):
     """Secondary filter scrubbing record.msg/args before formatting."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        """Redact sensitive patterns from record.msg and record.args in place."""
         if isinstance(record.msg, str):
             record.msg = redact_sensitive_text(record.msg)
         if record.args:

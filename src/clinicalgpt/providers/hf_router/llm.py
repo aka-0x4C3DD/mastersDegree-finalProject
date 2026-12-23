@@ -35,6 +35,7 @@ class HFRouterLLMProvider:
         owns_client: bool = True,
         max_attempts: int = 3,
     ) -> None:
+        """Initialize the OpenAI-compatible LLM adapter with client and retry settings."""
         self._client = client
         self._model_id = model_id
         self._backend_mode = backend_mode
@@ -43,10 +44,12 @@ class HFRouterLLMProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured LLM model identifier."""
         return self._model_id
 
     @property
     def backend_mode(self) -> str:
+        """Return the backend mode identifier for this LLM provider."""
         return self._backend_mode
 
     async def generate(
@@ -56,9 +59,11 @@ class HFRouterLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> str:
+        """Generate a non-streaming completion from structured chat messages."""
         payload = messages_to_openai_payload(messages)
 
         async def _call() -> Any:
+            """Send a non-streaming chat completion request."""
             return await self._client.chat.completions.create(
                 model=self._model_id,
                 messages=payload,  # type: ignore[arg-type]
@@ -93,9 +98,11 @@ class HFRouterLLMProvider:
         max_tokens: int = 1024,
         temperature: float = 0.2,
     ) -> AsyncIterator[str]:
+        """Yield incremental text deltas from a streaming chat completion."""
         payload = messages_to_openai_payload(messages)
 
         async def _open_stream() -> Any:
+            """Open a streaming chat completion response."""
             return await self._client.chat.completions.create(
                 model=self._model_id,
                 messages=payload,  # type: ignore[arg-type]
@@ -124,6 +131,7 @@ class HFRouterLLMProvider:
             raise ProviderNotReadyError("LLM streaming request failed") from exc
 
     async def health(self) -> ProviderHealth:
+        """Probe the /models endpoint and return LLM readiness metadata."""
         try:
             await self._client.models.list()
             return ProviderHealth(
@@ -144,5 +152,6 @@ class HFRouterLLMProvider:
             )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()

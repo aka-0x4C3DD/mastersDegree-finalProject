@@ -20,6 +20,7 @@ class ParsedJSON:
 
 
 def _check_depth(value: object, max_depth: int) -> None:
+    """Iteratively enforce a maximum container nesting depth on parsed JSON."""
     stack: list[tuple[object, int]] = [(value, 0)]
     while stack:
         current, depth = stack.pop()

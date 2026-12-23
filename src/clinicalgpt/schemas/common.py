@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 
 def _require_nonblank(value: str) -> str:
+    """Reject empty or whitespace-only text while preserving original character offsets."""
     if not value.strip():
         raise ValueError("Text must contain a non-whitespace character")
     return value  # Preserve input offsets for entity extraction.

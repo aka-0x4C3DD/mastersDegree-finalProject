@@ -20,6 +20,7 @@ _TAG_RE = re.compile(r"<[^>]+>")
 
 
 def _strip_inline_markup(raw: str) -> str:
+    """Strip inline XML/HTML tags and normalize whitespace."""
     return " ".join(_TAG_RE.sub(" ", raw).split())
 
 
@@ -27,10 +28,12 @@ class MedlinePlusConnector:
     """Official NLM MedlinePlus XML search connector parsed strictly with defusedxml."""
 
     def __init__(self, egress: SafeEgressClient) -> None:
+        """Initialize the MedlinePlus connector with an SSRF-safe egress client."""
         self._egress = egress
 
     @property
     def source_type(self) -> SourceType:
+        """Return SourceType.MEDLINEPLUS."""
         return SourceType.MEDLINEPLUS
 
     async def search(
@@ -39,6 +42,7 @@ class MedlinePlusConnector:
         *,
         max_results: int = 5,
     ) -> list[RetrievedPassage]:
+        """Query the MedlinePlus XML web service and parse health topic summaries."""
         term = " ".join(k.strip() for k in keywords if k.strip())
         if not term:
             return []
@@ -52,6 +56,7 @@ class MedlinePlusConnector:
         return self._parse_xml(raw_xml)
 
     def _parse_xml(self, raw_xml: bytes) -> list[RetrievedPassage]:
+        """Safely parse MedlinePlus XML bytes into RetrievedPassage objects."""
         try:
             root = DefusedET.fromstring(raw_xml)
         except Exception:

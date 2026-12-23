@@ -14,14 +14,18 @@ class KnowledgeConnector(Protocol):
     """Async connector returning provenance-tagged passages from an official API."""
 
     @property
-    def source_type(self) -> SourceType: ...
+    def source_type(self) -> SourceType:
+        """Return the SourceType identifier for this connector."""
+        ...
 
     async def search(
         self,
         keywords: Sequence[str],
         *,
         max_results: int = 5,
-    ) -> list[RetrievedPassage]: ...
+    ) -> list[RetrievedPassage]:
+        """Search the remote source by keywords and return normalized passages."""
+        ...
 
 
 def result_list(payload: object, group: str, field: str) -> list[object]:

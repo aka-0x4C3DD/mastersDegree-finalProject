@@ -28,6 +28,7 @@ class HFRouterEmbeddingProvider:
         owns_client: bool = False,
         max_attempts: int = 3,
     ) -> None:
+        """Initialize the HF Router embedding adapter with client and model metadata."""
         self._client = client
         self._model_id = model_id
         self._backend_mode = backend_mode
@@ -36,15 +37,18 @@ class HFRouterEmbeddingProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured embedding model identifier."""
         return self._model_id
 
     async def embed(self, texts: Sequence[str], *, is_query: bool = False) -> list[list[float]]:
+        """Request dense embeddings for a batch of texts from the remote endpoint."""
         del is_query
         if not texts:
             return []
         batch = list(texts)
 
         async def _call() -> Any:
+            """Issue the OpenAI-compatible embeddings.create API request."""
             return await self._client.embeddings.create(model=self._model_id, input=batch)
 
         try:
@@ -62,6 +66,7 @@ class HFRouterEmbeddingProvider:
         return [[float(v) for v in item.embedding] for item in ordered]
 
     async def health(self) -> ProviderHealth:
+        """Return readiness metadata for the embedding provider."""
         return ProviderHealth(
             provider_id=f"{self._backend_mode}_embedding",
             role="embedding",
@@ -71,6 +76,7 @@ class HFRouterEmbeddingProvider:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()
 
@@ -86,6 +92,7 @@ class HFRouterRerankerProvider:
         owns_client: bool = False,
         max_attempts: int = 3,
     ) -> None:
+        """Initialize the HF Inference sentence-similarity reranker adapter."""
         self._client = client
         self._model_id = model_id
         self._owns_client = owns_client
@@ -93,6 +100,7 @@ class HFRouterRerankerProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured reranker model identifier."""
         return self._model_id
 
     async def rerank(
@@ -102,11 +110,13 @@ class HFRouterRerankerProvider:
         *,
         top_k: int | None = None,
     ) -> list[tuple[int, float]]:
+        """Score and sort documents by similarity to the query."""
         if not documents:
             return []
         docs = list(documents)
 
         async def _call() -> Any:
+            """Invoke the remote sentence_similarity endpoint."""
             return await self._client.sentence_similarity(
                 sentence=query,
                 other_sentences=docs,
@@ -129,6 +139,7 @@ class HFRouterRerankerProvider:
         return scored[:top_k] if top_k is not None else scored
 
     async def health(self) -> ProviderHealth:
+        """Return readiness metadata for the reranker provider."""
         return ProviderHealth(
             provider_id="hf_inference_reranker",
             role="reranker",
@@ -138,5 +149,6 @@ class HFRouterRerankerProvider:
         )
 
     async def aclose(self) -> None:
+        """Close the underlying client if owned by this provider."""
         if self._owns_client:
             await self._client.close()  # type: ignore[no-untyped-call]

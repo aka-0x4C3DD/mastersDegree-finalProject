@@ -59,6 +59,7 @@ def generate_pkce_pair() -> tuple[str, str]:
 
 
 def _validate_issuer_host(issuer_url: str, *, allow_insecure_loopback_http: bool) -> str:
+    """Validate the OIDC issuer scheme and host and return the normalized hostname."""
     parts = urlsplit(issuer_url.strip())
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower().rstrip(".")
@@ -72,6 +73,7 @@ def _validate_issuer_host(issuer_url: str, *, allow_insecure_loopback_http: bool
 
 
 def _map_roles(claims: dict[str, object], config: OIDCConfig) -> frozenset[Role]:
+    """Map configured ID token role claims onto valid application Role values."""
     raw_roles = claims.get(config.roles_claim)
     roles: set[Role] = set()
     valid_map = {r.value: r for r in Role}
@@ -103,6 +105,7 @@ class OIDCClient:
         max_pending: int = 4096,
         pin_resolved_ip: bool = True,
     ) -> None:
+        """Initialize the OIDC client with egress pinning, token client, and caches."""
         self._config = config
         self._issuer_host = _validate_issuer_host(
             config.issuer_url,
@@ -131,16 +134,20 @@ class OIDCClient:
         self._lock = threading.Lock()
 
     async def aclose(self) -> None:
+        """Close the token HTTP client and SSRF-safe egress client."""
         await self._token_client.aclose()
         await self._egress.aclose()
 
     async def __aenter__(self) -> OIDCClient:
+        """Enter the async context manager and return this client."""
         return self
 
     async def __aexit__(self, *_: object) -> None:
+        """Exit the async context manager and close underlying clients."""
         await self.aclose()
 
     def _validate_endpoint_host(self, endpoint: str) -> str:
+        """Ensure a discovered OIDC endpoint matches the configured issuer host."""
         host = _validate_issuer_host(
             endpoint,
             allow_insecure_loopback_http=self._config.allow_insecure_loopback_http,
@@ -150,6 +157,7 @@ class OIDCClient:
         return endpoint
 
     async def discover(self, *, force_refresh: bool = False) -> OIDCDiscovery:
+        """Fetch, validate, and cache OpenID Provider discovery metadata."""
         now = time.monotonic()
         if self._discovery is not None and now < self._discovery_expires_at and not force_refresh:
             return self._discovery
@@ -185,6 +193,7 @@ class OIDCClient:
         return discovery
 
     async def fetch_jwks(self, *, force_refresh: bool = False) -> jwk.KeySet:
+        """Fetch, parse, and cache the issuer's JSON Web Key Set."""
         now = time.monotonic()
         if self._key_set is not None and now < self._jwks_expires_at and not force_refresh:
             return self._key_set
@@ -234,6 +243,7 @@ class OIDCClient:
         return f"{discovery.authorization_endpoint}?{urlencode(params)}", pending
 
     def _prune_pending_locked(self, now: float) -> None:
+        """Remove expired pending authorization states while holding self._lock."""
         expired = [k for k, v in self._pending.items() if now >= v.expires_at]
         for key in expired:
             self._pending.pop(key, None)

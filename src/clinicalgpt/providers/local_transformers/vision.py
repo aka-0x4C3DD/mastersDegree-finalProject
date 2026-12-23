@@ -26,6 +26,7 @@ class LocalMedicalVisionProvider:
     """Zero-shot modality classifier backed by pinned safetensors AutoModel + AutoProcessor."""
 
     def __init__(self, *, entry: ModelEntry, hf_token: str | None = None) -> None:
+        """Initialize the lazy local medical vision modality classifier."""
         self._entry = validate_model_entry(entry)
         self._hf_token = hf_token
         self._processor: Any = None
@@ -34,9 +35,11 @@ class LocalMedicalVisionProvider:
 
     @property
     def model_id(self) -> str:
+        """Return the configured vision repository identifier."""
         return self._entry.repo_id
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
+        """Lazily load and cache the vision processor and safetensors model."""
         require_local_torch()
         if self._processor is not None and self._model is not None:
             return self._processor, self._model
@@ -78,6 +81,7 @@ class LocalMedicalVisionProvider:
         image_bytes: bytes,
         labels: list[str],
     ) -> ModalityPrediction:
+        """Run zero-shot modality classification synchronously on image bytes."""
         import torch
         from PIL import Image
 
@@ -109,6 +113,7 @@ class LocalMedicalVisionProvider:
         *,
         candidate_labels: Sequence[str] | None = None,
     ) -> ModalityPrediction:
+        """Classify medical image modality on a worker thread."""
         labels = list(candidate_labels) if candidate_labels else list(DEFAULT_MODALITY_LABELS)
         try:
             return await asyncio.to_thread(self._classify_sync, image_bytes, labels)
@@ -118,6 +123,7 @@ class LocalMedicalVisionProvider:
             raise ProviderNotReadyError("Local medical vision classification failed") from exc
 
     async def health(self) -> ProviderHealth:
+        """Report local vision readiness based on the local-torch extra."""
         installed = is_local_torch_installed()
         return ProviderHealth(
             provider_id="local_medical_vision",
@@ -130,5 +136,6 @@ class LocalMedicalVisionProvider:
         )
 
     async def aclose(self) -> None:
+        """Release references to the loaded vision model and processor."""
         self._model = None
         self._processor = None
