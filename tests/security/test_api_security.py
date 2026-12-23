@@ -205,3 +205,21 @@ def test_phi_sentinel_absent_from_request_logs(
     joined = "\n".join(captured)
     assert sentinel not in joined
     assert "12345" not in joined
+
+
+def test_rate_limit_429_includes_cors_and_security_headers(
+    loopback_settings: Settings,
+    mock_providers: ProviderRegistry,
+) -> None:
+    origin = "http://127.0.0.1:8000"
+    limited_settings = loopback_settings.model_copy(
+        update={"security": loopback_settings.security.model_copy(update={"rate_limit_rpm": 1})}
+    )
+    app = create_app(limited_settings, providers=mock_providers)
+    with TestClient(app, base_url=origin) as client:
+        first = client.get("/api/v1/health/info", headers={"Origin": origin})
+        assert first.status_code == 200
+        limited = client.get("/api/v1/health/info", headers={"Origin": origin})
+        assert limited.status_code == 429
+        assert limited.headers["access-control-allow-origin"] == origin
+        assert "default-src 'self'" in limited.headers["content-security-policy"]

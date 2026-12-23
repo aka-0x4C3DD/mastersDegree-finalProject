@@ -49,7 +49,8 @@ def set_session_cookies(
         samesite="strict",
         path="/",
     )
-    response.set_cookie(
+    # Intentional OWASP double-submit CSRF cookie: readable by JS (paired with HttpOnly session).
+    response.set_cookie(  # NOSONAR
         key=csrf_cookie_name(secure=secure),
         value=session.csrf_token,
         max_age=max_age_seconds,

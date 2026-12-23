@@ -124,11 +124,12 @@ async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | No
 
 async def main(*, live: bool, screenshot: Path | None) -> None:
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        host, port = sock.getsockname()
-        origin = f"http://{host}:{port}"
+        loopback_host = "127.0.0.1"
+        sock.bind((loopback_host, 0))
+        _, port = sock.getsockname()
+        origin = f"http://127.0.0.1:{port}"
         settings = Settings(
-            host=host,
+            host=loopback_host,
             port=port,
             allowed_origins=[origin],
             auth_mode=AuthMode.LOCAL_LOOPBACK,

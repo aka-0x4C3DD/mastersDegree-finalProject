@@ -44,7 +44,10 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "[REDACTED_EMAIL]",
     ),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED_SSN]"),
-    (re.compile(r"(?i)\b(?:mrn|patient[\s_-]*id|dob)\s*[:=#]?\s*[\w/\-]+"), "[REDACTED_PHI]"),
+    (
+        re.compile(r"(?i)\b(?:mrn|patient[\s_-]*+id|dob)\s*+(?:[:=#]\s*+)?[\w/\-]++"),
+        "[REDACTED_PHI]",
+    ),
     (
         re.compile(
             r"(?i)\b(?:authorization|cookie|set-cookie|api[_-]?key|token|secret)\s*[:=]\s*\S+"

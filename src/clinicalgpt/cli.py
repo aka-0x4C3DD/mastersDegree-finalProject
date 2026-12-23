@@ -49,7 +49,7 @@ def _build_serve_settings(host: str, port: int, debug: bool) -> Settings:
             if normalized_host == "::1":
                 origins.append(f"http://[::1]:{port}")
             elif normalized_host not in {"127.0.0.1", "localhost"}:
-                origins.append(f"http://{normalized_host}:{port}")
+                origins.append(f"http://{normalized_host}:{port}")  # NOSONAR
             overrides["allowed_origins"] = origins
     return Settings(**overrides)  # type: ignore[arg-type]
 

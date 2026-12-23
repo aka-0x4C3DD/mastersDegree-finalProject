@@ -353,14 +353,6 @@ def create_app(
     app.state.document_service = document_service
     app.state.chat_service = chat_service
 
-    # Strict CORS (no wildcard origins allowed by SecurityConfig)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(resolved_settings.security.allowed_origins),
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
-    )
     app.add_middleware(
         RequestContextMiddleware,
         rate_limiter=BoundedRateLimiter(
@@ -374,8 +366,17 @@ def create_app(
         HostAllowlistMiddleware,
         allowed_hosts=resolved_settings.security.allowed_hosts,
     )
-    # Added last so CSP/nosniff/no-store apply even to 400/429/500 responses
+    # Applied inside CORSMiddleware so CSP/nosniff/no-store apply even to 400/429/500 responses
     app.add_middleware(SecurityHeadersMiddleware)
+    # Added last (outermost) per FastAPI/Starlette convention so CORS headers apply uniformly
+    # Strict CORS (no wildcard origins allowed by SecurityConfig)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(resolved_settings.security.allowed_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    )
 
     _register_exception_handlers(app)
 

@@ -37,12 +37,12 @@ WORKDIR /build
 
 # Install locked runtime dependencies first for optimal layer caching
 COPY pyproject.toml uv.lock .python-version README.md LICENSE LICENSE-APACHE NOTICE ./
-RUN uv sync --frozen --no-dev --no-install-project --no-editable
+RUN uv sync --frozen --no-dev --no-install-project --no-editable --no-build
 
 # Copy application source and install non-editable wheel into /opt/venv
 COPY src ./src
 COPY models.toml ./models.toml
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable --no-build
 
 # Strip any pip/ensurepip artifacts if ever pulled into /opt/venv
 RUN PY_MM="$(/opt/venv/bin/python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" \

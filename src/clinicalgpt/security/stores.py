@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from clinicalgpt.schemas.auth import Role
 from clinicalgpt.schemas.chat import ChatMessage, ConversationDetail, ConversationSummary
@@ -91,6 +91,12 @@ class ChatStore(Protocol):
     def delete_all_for_user(self, user_id: str) -> int: ...
 
     def purge_expired(self) -> int: ...
+
+
+class _RowMapping(Protocol):
+    """Structural lookup protocol for sqlite3.Row keyed column access."""
+
+    def __getitem__(self, key: str) -> Any: ...
 
 
 class InMemorySessionStore:
@@ -300,7 +306,7 @@ class SQLiteEncryptedSessionStore:
             purpose="session",
         ).to_blob()
 
-    def _deserialize(self, row: sqlite3.Row) -> SessionRecord:
+    def _deserialize(self, row: _RowMapping) -> SessionRecord:
         envelope = EncryptedEnvelope.from_blob(bytes(row["envelope"]))
         plaintext = self._cipher.decrypt(
             envelope,
@@ -541,7 +547,7 @@ class SQLiteEncryptedChatStore:
             expires_at=expires_dt,
         )
 
-    def _decrypt_payload(self, row: sqlite3.Row) -> tuple[str, list[ChatMessage]]:
+    def _decrypt_payload(self, row: _RowMapping) -> tuple[str, list[ChatMessage]]:
         envelope = EncryptedEnvelope.from_blob(bytes(row["envelope"]))
         plaintext = self._cipher.decrypt(
             envelope,

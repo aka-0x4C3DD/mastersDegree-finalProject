@@ -19,9 +19,9 @@ from clinicalgpt.security.rate_limit import BoundedRateLimiter
 
 logger = get_logger("security.egress")
 
-_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")  # NOSONAR
 _IPV4_ZERO_NETWORK = ipaddress.ip_network("0.0.0.0/8")
-_IPV4_BENCHMARK = ipaddress.ip_network("198.18.0.0/15")
+_IPV4_BENCHMARK = ipaddress.ip_network("198.18.0.0/15")  # NOSONAR
 _IPV6_ULA = ipaddress.ip_network("fc00::/7")
 _IPV6_LINK_LOCAL = ipaddress.ip_network("fe80::/10")
 _IPV6_DOCS = ipaddress.ip_network("2001:db8::/32")

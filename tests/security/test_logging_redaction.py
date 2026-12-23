@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 
 from clinicalgpt.security.logging import (
     PHIRedactionFilter,
     RedactingJsonFormatter,
+    redact_sensitive_text,
     set_request_id,
 )
 
@@ -99,3 +101,16 @@ def test_custom_log_record_mapping_is_redacted() -> None:
     )
     assert PHIRedactionFilter().filter(record)
     assert "person@example.org" not in RedactingJsonFormatter().format(record)
+
+
+def test_phi_redaction_regex_is_linear_and_matches_expected_markers() -> None:
+    for sample in ("MRN: 12345", "patient_id = P-99", "dob 1980-01-01"):
+        assert redact_sensitive_text(sample) == "[REDACTED_PHI]"
+
+    benign = "dob " + (" " * 40000) + "!"
+    started = time.monotonic()
+    result = redact_sensitive_text(benign)
+    elapsed = time.monotonic() - started
+    assert result.endswith("!")
+    assert "[REDACTED_PHI]" not in result
+    assert elapsed < 0.5

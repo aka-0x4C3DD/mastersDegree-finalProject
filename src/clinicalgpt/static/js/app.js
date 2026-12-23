@@ -1875,7 +1875,7 @@
         els.userInput.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                handleSendMessage();
+                void handleSendMessage();
             }
         });
         setupAutoResizeTextarea(els.userInput);
