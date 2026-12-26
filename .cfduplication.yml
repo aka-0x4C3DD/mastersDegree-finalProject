@@ -1,0 +1,7 @@
+# CodeFactor Duplication Checker Configuration
+IgnorePatterns:
+  - "src/clinicalgpt/static/vendor/**"
+  - "tests/**"
+  - "graphify-out/**"
+  - ".qlty/**"
+  - ".venv/**"

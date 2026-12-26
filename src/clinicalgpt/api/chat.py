@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
 from clinicalgpt.api.deps import get_chat_service
@@ -25,16 +25,13 @@ def _format_sse(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-@router.post("/chat", response_model=None)
+@router.post("/chat", response_model=None, dependencies=[Depends(verify_csrf_and_origin)])
 async def post_chat(
     body: ChatRequest,
-    request: Request,
-    _: None = Depends(verify_csrf_and_origin),
     principal: UserPrincipal = Depends(require_role(Role.READER)),  # noqa: B008
     chat_service: ChatService = Depends(get_chat_service),  # noqa: B008
 ) -> ChatResponse | StreamingResponse:
     """Process a structured clinical education chat turn (JSON or SSE stream)."""
-    del request
     req_id = get_request_id()
 
     if body.stream:

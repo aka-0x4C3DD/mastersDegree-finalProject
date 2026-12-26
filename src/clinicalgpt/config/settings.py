@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import os
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -187,6 +188,133 @@ class SecurityConfig(BaseModel):
         return resolved
 
 
+_FieldMapping = tuple[str, str, bool]
+
+_SECURITY_FIELD_MAP: tuple[_FieldMapping, ...] = (
+    ("host", "host", False),
+    ("port", "port", False),
+    ("debug", "debug", False),
+    ("allowed_hosts", "allowed_hosts", True),
+    ("allowed_origins", "allowed_origins", True),
+    ("rate_limit_rpm", "rate_limit_rpm", False),
+    ("trust_proxy_headers", "trust_proxy_headers", False),
+    ("master_key_id", "master_key_id", False),
+    ("master_key", "master_key", False),
+)
+
+_PERSISTENCE_FIELD_MAP: tuple[_FieldMapping, ...] = (
+    ("persistence_enabled", "enabled", False),
+    ("persistence_retention_days", "retention_days", False),
+    ("persistence_max_conversations_per_user", "max_conversations_per_user", False),
+    ("persistence_sqlite_path", "sqlite_path", False),
+)
+
+_RETRIEVAL_FIELD_MAP: tuple[_FieldMapping, ...] = (
+    ("search_web_default", "search_web_default", False),
+    ("retrieval_connect_timeout_s", "connect_timeout_s", False),
+    ("retrieval_read_timeout_s", "read_timeout_s", False),
+    ("retrieval_max_response_bytes", "max_response_bytes", False),
+    ("ncbi_tool", "ncbi_tool", False),
+    ("ncbi_email", "ncbi_email", False),
+)
+
+_UPLOAD_FIELD_MAP: tuple[_FieldMapping, ...] = (
+    ("upload_max_bytes", "max_bytes", False),
+    ("upload_max_pdf_pages", "max_pdf_pages", False),
+    ("upload_max_pdf_dpi", "max_pdf_dpi", False),
+    ("upload_max_image_pixels", "max_image_pixels", False),
+    ("upload_max_csv_rows", "max_csv_rows", False),
+    ("upload_max_json_depth", "max_json_depth", False),
+)
+
+_OIDC_FIELD_MAP: tuple[_FieldMapping, ...] = (
+    ("oidc_issuer_url", "issuer_url", False),
+    ("oidc_client_id", "client_id", False),
+    ("oidc_client_secret", "client_secret", False),
+    ("oidc_redirect_uri", "redirect_uri", False),
+    ("oidc_scopes", "scopes", True),
+    ("oidc_roles_claim", "roles_claim", False),
+    ("oidc_default_role", "default_role", False),
+    ("oidc_allow_insecure_loopback_http", "allow_insecure_loopback_http", False),
+    ("session_ttl_seconds", "session_ttl_seconds", False),
+    ("session_cookie_secure", "cookie_secure", False),
+)
+
+_SECTION_MERGE_SPECS: tuple[tuple[str, type[BaseModel], tuple[_FieldMapping, ...]], ...] = (
+    ("security", SecurityConfig, _SECURITY_FIELD_MAP),
+    ("chat_persistence", ChatPersistenceConfig, _PERSISTENCE_FIELD_MAP),
+    ("retrieval", RetrievalConfig, _RETRIEVAL_FIELD_MAP),
+    ("upload", UploadConfig, _UPLOAD_FIELD_MAP),
+    ("oidc", OIDCConfig, _OIDC_FIELD_MAP),
+)
+
+
+def _collect_field_updates(
+    source: BaseModel,
+    mapping: tuple[_FieldMapping, ...],
+) -> dict[str, object]:
+    """Collect non-None flat override fields into a nested config update dict."""
+    updates: dict[str, object] = {}
+    for attr_name, target_key, to_tuple in mapping:
+        value = getattr(source, attr_name)
+        if value is not None:
+            updates[target_key] = tuple(value) if to_tuple else value
+    return updates
+
+
+def _parse_keyring_override(
+    keyring_json: SecretStr | None,
+    existing: dict[str, SecretStr],
+) -> dict[str, SecretStr] | None:
+    """Parse CLINICALGPT_KEYRING_JSON and merge entries onto an existing keyring."""
+    if keyring_json is None or not keyring_json.get_secret_value().strip():
+        return None
+    parsed_ring = json.loads(keyring_json.get_secret_value())
+    if not isinstance(parsed_ring, dict):
+        raise ValueError("CLINICALGPT_KEYRING_JSON must be a JSON object")
+    merged = dict(existing)
+    for k, v in parsed_ring.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ValueError("CLINICALGPT_KEYRING_JSON entries must be string -> string")
+        merged[k] = SecretStr(v)
+    return merged
+
+
+def _apply_ncbi_env_fallback(retrieval: RetrievalConfig) -> RetrievalConfig:
+    """Mirror standard NCBI_API_KEY env var when nested retrieval key is not set."""
+    if retrieval.ncbi_api_key is not None:
+        return retrieval
+    raw_ncbi = os.environ.get("NCBI_API_KEY", "").strip()
+    if raw_ncbi:
+        return retrieval.model_copy(update={"ncbi_api_key": SecretStr(raw_ncbi)})
+    return retrieval
+
+
+def _enforce_fail_closed_posture(settings: Settings) -> None:
+    """Enforce fail-closed host, debug, OIDC, and encrypted persistence invariants."""
+    loopback = is_loopback_host(settings.security.host)
+    if settings.security.debug and not loopback:
+        raise ValueError(f"Refusing debug=True on non-loopback host {settings.security.host!r}")
+    if settings.auth_mode == AuthMode.LOCAL_LOOPBACK and not loopback:
+        raise ValueError(
+            f"Refusing auth_mode='local_loopback' on non-loopback bind {settings.security.host!r}; "
+            "configure auth_mode='oidc' for networked deployments"
+        )
+    if settings.auth_mode == AuthMode.OIDC and not settings.oidc.is_configured:
+        raise ValueError("auth_mode='oidc' requires issuer_url, client_id, and redirect_uri")
+    if settings.chat_persistence.enabled:
+        if settings.auth_mode != AuthMode.OIDC:
+            raise ValueError(
+                "chat_persistence.enabled=True requires auth_mode='oidc' for per-user isolation"
+            )
+        keyring = settings.security.resolve_keyring_bytes()
+        if settings.security.master_key_id not in keyring:
+            raise ValueError(
+                f"chat_persistence.enabled=True requires valid 32-byte key for "
+                f"master_key_id={settings.security.master_key_id!r}"
+            )
+
+
 class Settings(BaseSettings):
     """Root application settings loaded from CLINICALGPT_* environment variables."""
 
@@ -262,158 +390,23 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _merge_flat_overrides_and_enforce_fail_closed(self) -> Settings:
         """Merge flat env overrides into nested configs and enforce fail-closed rules."""
-        sec_updates: dict[str, object] = {}
-        if self.host is not None:
-            sec_updates["host"] = self.host
-        if self.port is not None:
-            sec_updates["port"] = self.port
-        if self.debug is not None:
-            sec_updates["debug"] = self.debug
-        if self.allowed_hosts is not None:
-            sec_updates["allowed_hosts"] = tuple(self.allowed_hosts)
-        if self.allowed_origins is not None:
-            sec_updates["allowed_origins"] = tuple(self.allowed_origins)
-        if self.rate_limit_rpm is not None:
-            sec_updates["rate_limit_rpm"] = self.rate_limit_rpm
-        if self.trust_proxy_headers is not None:
-            sec_updates["trust_proxy_headers"] = self.trust_proxy_headers
-        if self.master_key_id is not None:
-            sec_updates["master_key_id"] = self.master_key_id
-        if self.master_key is not None:
-            sec_updates["master_key"] = self.master_key
-        if self.keyring_json is not None and self.keyring_json.get_secret_value().strip():
-            parsed_ring = json.loads(self.keyring_json.get_secret_value())
-            if not isinstance(parsed_ring, dict):
-                raise ValueError("CLINICALGPT_KEYRING_JSON must be a JSON object")
-            merged = dict(self.security.keyring)
-            for k, v in parsed_ring.items():
-                if not isinstance(k, str) or not isinstance(v, str):
-                    raise ValueError("CLINICALGPT_KEYRING_JSON entries must be string -> string")
-                merged[k] = SecretStr(v)
-            sec_updates["keyring"] = merged
-        if sec_updates:
-            object.__setattr__(
-                self,
-                "security",
-                SecurityConfig.model_validate(self.security.model_dump() | sec_updates),
-            )
-
-        pers_updates: dict[str, object] = {}
-        if self.persistence_enabled is not None:
-            pers_updates["enabled"] = self.persistence_enabled
-        if self.persistence_retention_days is not None:
-            pers_updates["retention_days"] = self.persistence_retention_days
-        if self.persistence_max_conversations_per_user is not None:
-            pers_updates["max_conversations_per_user"] = self.persistence_max_conversations_per_user
-        if self.persistence_sqlite_path is not None:
-            pers_updates["sqlite_path"] = self.persistence_sqlite_path
-        if pers_updates:
-            object.__setattr__(
-                self,
-                "chat_persistence",
-                ChatPersistenceConfig.model_validate(
-                    self.chat_persistence.model_dump() | pers_updates
-                ),
-            )
-
-        ret_updates: dict[str, object] = {}
-        if self.search_web_default is not None:
-            ret_updates["search_web_default"] = self.search_web_default
-        if self.retrieval_connect_timeout_s is not None:
-            ret_updates["connect_timeout_s"] = self.retrieval_connect_timeout_s
-        if self.retrieval_read_timeout_s is not None:
-            ret_updates["read_timeout_s"] = self.retrieval_read_timeout_s
-        if self.retrieval_max_response_bytes is not None:
-            ret_updates["max_response_bytes"] = self.retrieval_max_response_bytes
-        if self.ncbi_tool is not None:
-            ret_updates["ncbi_tool"] = self.ncbi_tool
-        if self.ncbi_email is not None:
-            ret_updates["ncbi_email"] = self.ncbi_email
-        if ret_updates:
-            object.__setattr__(
-                self,
-                "retrieval",
-                RetrievalConfig.model_validate(self.retrieval.model_dump() | ret_updates),
-            )
-
-        # Mirror standard NCBI_API_KEY env var when nested retrieval key is not set
-        import os
-
-        if self.retrieval.ncbi_api_key is None:
-            raw_ncbi = os.environ.get("NCBI_API_KEY", "").strip()
-            if raw_ncbi:
+        for attr_name, model_cls, field_map in _SECTION_MERGE_SPECS:
+            updates = _collect_field_updates(self, field_map)
+            if attr_name == "security":
+                keyring_override = _parse_keyring_override(self.keyring_json, self.security.keyring)
+                if keyring_override is not None:
+                    updates["keyring"] = keyring_override
+            if updates:
+                current = getattr(self, attr_name)
                 object.__setattr__(
-                    self,
-                    "retrieval",
-                    self.retrieval.model_copy(update={"ncbi_api_key": SecretStr(raw_ncbi)}),
+                    self, attr_name, model_cls.model_validate(current.model_dump() | updates)
                 )
 
-        up_updates: dict[str, object] = {}
-        if self.upload_max_bytes is not None:
-            up_updates["max_bytes"] = self.upload_max_bytes
-        if self.upload_max_pdf_pages is not None:
-            up_updates["max_pdf_pages"] = self.upload_max_pdf_pages
-        if self.upload_max_pdf_dpi is not None:
-            up_updates["max_pdf_dpi"] = self.upload_max_pdf_dpi
-        if self.upload_max_image_pixels is not None:
-            up_updates["max_image_pixels"] = self.upload_max_image_pixels
-        if self.upload_max_csv_rows is not None:
-            up_updates["max_csv_rows"] = self.upload_max_csv_rows
-        if self.upload_max_json_depth is not None:
-            up_updates["max_json_depth"] = self.upload_max_json_depth
-        if up_updates:
-            object.__setattr__(
-                self, "upload", UploadConfig.model_validate(self.upload.model_dump() | up_updates)
-            )
+        updated_retrieval = _apply_ncbi_env_fallback(self.retrieval)
+        if updated_retrieval is not self.retrieval:
+            object.__setattr__(self, "retrieval", updated_retrieval)
 
-        oidc_updates: dict[str, object] = {}
-        if self.oidc_issuer_url is not None:
-            oidc_updates["issuer_url"] = self.oidc_issuer_url
-        if self.oidc_client_id is not None:
-            oidc_updates["client_id"] = self.oidc_client_id
-        if self.oidc_client_secret is not None:
-            oidc_updates["client_secret"] = self.oidc_client_secret
-        if self.oidc_redirect_uri is not None:
-            oidc_updates["redirect_uri"] = self.oidc_redirect_uri
-        if self.oidc_scopes is not None:
-            oidc_updates["scopes"] = tuple(self.oidc_scopes)
-        if self.oidc_roles_claim is not None:
-            oidc_updates["roles_claim"] = self.oidc_roles_claim
-        if self.oidc_default_role is not None:
-            oidc_updates["default_role"] = self.oidc_default_role
-        if self.oidc_allow_insecure_loopback_http is not None:
-            oidc_updates["allow_insecure_loopback_http"] = self.oidc_allow_insecure_loopback_http
-        if self.session_ttl_seconds is not None:
-            oidc_updates["session_ttl_seconds"] = self.session_ttl_seconds
-        if self.session_cookie_secure is not None:
-            oidc_updates["cookie_secure"] = self.session_cookie_secure
-        if oidc_updates:
-            object.__setattr__(
-                self, "oidc", OIDCConfig.model_validate(self.oidc.model_dump() | oidc_updates)
-            )
-
-        # Fail-closed rules
-        loopback = is_loopback_host(self.security.host)
-        if self.security.debug and not loopback:
-            raise ValueError(f"Refusing debug=True on non-loopback host {self.security.host!r}")
-        if self.auth_mode == AuthMode.LOCAL_LOOPBACK and not loopback:
-            raise ValueError(
-                f"Refusing auth_mode='local_loopback' on non-loopback bind {self.security.host!r}; "
-                "configure auth_mode='oidc' for networked deployments"
-            )
-        if self.auth_mode == AuthMode.OIDC and not self.oidc.is_configured:
-            raise ValueError("auth_mode='oidc' requires issuer_url, client_id, and redirect_uri")
-        if self.chat_persistence.enabled:
-            if self.auth_mode != AuthMode.OIDC:
-                raise ValueError(
-                    "chat_persistence.enabled=True requires auth_mode='oidc' for per-user isolation"
-                )
-            keyring = self.security.resolve_keyring_bytes()
-            if self.security.master_key_id not in keyring:
-                raise ValueError(
-                    f"chat_persistence.enabled=True requires valid 32-byte key for "
-                    f"master_key_id={self.security.master_key_id!r}"
-                )
+        _enforce_fail_closed_posture(self)
         return self
 
 

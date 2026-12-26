@@ -1,0 +1,8 @@
+{
+  "ignorePatterns": [
+    "src/clinicalgpt/static/vendor/**",
+    "graphify-out/**",
+    ".qlty/**",
+    ".venv/**"
+  ]
+}

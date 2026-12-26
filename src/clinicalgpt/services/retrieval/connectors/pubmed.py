@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
 from defusedxml import ElementTree as DefusedET
@@ -32,11 +32,72 @@ class _TextElement(Protocol):
         ...
 
 
+class _ArticleElement(_TextElement, Protocol):
+    """Minimal XML element protocol for PubMed article subtrees."""
+
+    @property
+    def attrib(self) -> Mapping[str, str]:
+        """Return element XML attribute mapping."""
+        ...
+
+    def find(self, path: str) -> _ArticleElement | None:
+        """Find the first matching child element by XPath."""
+        ...
+
+    def findall(self, path: str) -> Sequence[_ArticleElement]:
+        """Find all matching child elements by XPath."""
+        ...
+
+
 def _collapse_text(elem: _TextElement | None) -> str:
     """Concatenate and whitespace-normalize text from an optional XML element."""
     if elem is None:
         return ""
     return " ".join("".join(elem.itertext()).split())
+
+
+def _extract_doi(article: _ArticleElement) -> str | None:
+    """Extract the first non-empty DOI from a PubmedArticle XML element."""
+    for aid in article.findall(".//PubmedData/ArticleIdList/ArticleId"):
+        if aid.attrib.get("IdType") == "doi":
+            candidate = _collapse_text(aid)
+            if candidate:
+                return candidate[:256]
+    return None
+
+
+def _parse_pub_year(article: _ArticleElement) -> int | None:
+    """Extract a bounded 4-digit publication year from a PubmedArticle XML element."""
+    year_text = _collapse_text(article.find(".//JournalIssue/PubDate/Year"))
+    if len(year_text) == 4 and year_text.isdecimal():
+        parsed_year = int(year_text)
+        if 1800 <= parsed_year <= 2100:
+            return parsed_year
+    return None
+
+
+def _article_to_passage(article: _ArticleElement) -> RetrievedPassage | None:
+    """Convert a PubmedArticle XML element to a RetrievedPassage, or None if unusable."""
+    pmid_text = _collapse_text(article.find(".//MedlineCitation/PMID"))
+    if not _PMID_RE.fullmatch(pmid_text):
+        return None
+
+    title = _collapse_text(article.find(".//ArticleTitle")) or f"PubMed {pmid_text}"
+    abstract_parts = [_collapse_text(part) for part in article.findall(".//Abstract/AbstractText")]
+    abstract = " ".join(p for p in abstract_parts if p)
+    if not abstract:
+        return None
+
+    return RetrievedPassage(
+        id=f"PMID:{pmid_text}",
+        title=title[:512],
+        content=abstract[:20_000],
+        source_type=SourceType.PUBMED,
+        url=parse_source_url(f"https://pubmed.ncbi.nlm.nih.gov/{pmid_text}/"),
+        pmid=pmid_text,
+        doi=_extract_doi(article),
+        published_year=_parse_pub_year(article),
+    )
 
 
 class PubMedConnector:
@@ -138,46 +199,5 @@ class PubMedConnector:
             logger.warning("pubmed_efetch_invalid_xml", extra={"provider": "pubmed"})
             return []
 
-        passages: list[RetrievedPassage] = []
-        for article in root.findall(".//PubmedArticle"):
-            pmid_elem = article.find(".//MedlineCitation/PMID")
-            pmid_text = _collapse_text(pmid_elem)
-            if not _PMID_RE.fullmatch(pmid_text):
-                continue
-
-            title = _collapse_text(article.find(".//ArticleTitle")) or f"PubMed {pmid_text}"
-            abstract_parts = [
-                _collapse_text(part) for part in article.findall(".//Abstract/AbstractText")
-            ]
-            abstract = " ".join(p for p in abstract_parts if p)
-            if not abstract:
-                continue
-
-            doi: str | None = None
-            for aid in article.findall(".//PubmedData/ArticleIdList/ArticleId"):
-                if aid.attrib.get("IdType") == "doi":
-                    candidate = _collapse_text(aid)
-                    if candidate:
-                        doi = candidate[:256]
-                        break
-
-            year: int | None = None
-            year_text = _collapse_text(article.find(".//JournalIssue/PubDate/Year"))
-            if len(year_text) == 4 and year_text.isdecimal():
-                parsed_year = int(year_text)
-                if 1800 <= parsed_year <= 2100:
-                    year = parsed_year
-
-            passages.append(
-                RetrievedPassage(
-                    id=f"PMID:{pmid_text}",
-                    title=title[:512],
-                    content=abstract[:20_000],
-                    source_type=SourceType.PUBMED,
-                    url=parse_source_url(f"https://pubmed.ncbi.nlm.nih.gov/{pmid_text}/"),
-                    pmid=pmid_text,
-                    doi=doi,
-                    published_year=year,
-                )
-            )
-        return passages
+        passages = [_article_to_passage(article) for article in root.findall(".//PubmedArticle")]
+        return [passage for passage in passages if passage is not None]

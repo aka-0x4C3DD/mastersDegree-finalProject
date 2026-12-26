@@ -42,6 +42,36 @@ class _StaticHTMLInspector(HTMLParser):
         self._script_chunks: list[str] = []
         self.asset_refs: list[str] = []
 
+    def _check_tag_attributes(
+        self,
+        attrs: list[tuple[str, str | None]],
+    ) -> str | None:
+        """Check tag attributes for inline styles/handlers, record asset refs, and return src."""
+        lowered = [(name.lower(), val) for name, val in attrs]
+        self._errors.extend(
+            f"Inline style= attribute found in {self._rel}"
+            for name, _ in lowered
+            if name == "style"
+        )
+        self._errors.extend(
+            f"Inline on*= event handler attribute found in {self._rel}"
+            for name, _ in lowered
+            if name.startswith("on")
+        )
+        self.asset_refs.extend(val for name, val in lowered if name in ("src", "href") and val)
+        return next((val for name, val in lowered if name == "src"), None)
+
+    def _check_script_element(self, src_value: str | None, *, self_closing: bool) -> None:
+        """Verify script elements have local src attributes and track open script bodies."""
+        src_clean = (src_value or "").strip()
+        if not src_clean:
+            self._errors.append(f"Inline <script> tag without src= found in {self._rel}")
+        elif src_clean.startswith(("http:", "https:", "//")):
+            self._errors.append(f"External <script src> found in {self._rel}: {src_clean}")
+        if not self_closing:
+            self._in_script = True
+            self._script_chunks = []
+
     def _inspect_tag(
         self,
         tag: str,
@@ -53,29 +83,9 @@ class _StaticHTMLInspector(HTMLParser):
         tag_lower = tag.lower()
         if tag_lower == "style":
             self._errors.append(f"Inline <style> tag found in {self._rel}")
-
-        src_value: str | None = None
-        for attr_name, attr_val in attrs:
-            name_lower = attr_name.lower()
-            if name_lower == "style":
-                self._errors.append(f"Inline style= attribute found in {self._rel}")
-            if name_lower.startswith("on"):
-                self._errors.append(f"Inline on*= event handler attribute found in {self._rel}")
-            if name_lower in ("src", "href") and attr_val:
-                self.asset_refs.append(attr_val)
-            if name_lower == "src" and src_value is None:
-                src_value = attr_val
-
+        src_value = self._check_tag_attributes(attrs)
         if tag_lower == "script":
-            if not src_value or not src_value.strip():
-                self._errors.append(f"Inline <script> tag without src= found in {self._rel}")
-            elif src_value.strip().startswith(("http:", "https:", "//")):
-                self._errors.append(
-                    f"External <script src> found in {self._rel}: {src_value.strip()}"
-                )
-            if not self_closing:
-                self._in_script = True
-                self._script_chunks = []
+            self._check_script_element(src_value, self_closing=self_closing)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Inspect an opening HTML tag."""
@@ -92,11 +102,12 @@ class _StaticHTMLInspector(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         """Verify that closed script tags have empty bodies."""
-        if tag.lower() == "script" and self._in_script:
-            if "".join(self._script_chunks).strip():
-                self._errors.append(f"Non-empty inline <script> body found in {self._rel}")
-            self._in_script = False
-            self._script_chunks = []
+        if tag.lower() != "script" or not self._in_script:
+            return
+        if "".join(self._script_chunks).strip():
+            self._errors.append(f"Non-empty inline <script> body found in {self._rel}")
+        self._in_script = False
+        self._script_chunks = []
 
     def finalize(self) -> None:
         """Flush parser state and report any unclosed script tag."""
@@ -111,93 +122,191 @@ def compute_sha384(path: Path) -> str:
     return "sha384-" + base64.b64encode(digest).decode("ascii")
 
 
-def verify_manifest(errors: list[str]) -> set[Path]:
-    """Validate vendor-manifest.json entries, SHA-384 hashes, and Font Awesome webfonts."""
-    expected_files: set[Path] = set()
+def _load_manifest_json(errors: list[str]) -> list[object] | None:
+    """Load and validate the top-level JSON array in vendor-manifest.json."""
     if not MANIFEST_PATH.is_file():
         errors.append(f"Missing vendor manifest: {MANIFEST_PATH}")
-        return expected_files
+        return None
 
     try:
-        entries = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        entries: object = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         errors.append(f"Invalid JSON in {MANIFEST_PATH}: {exc}")
-        return expected_files
+        return None
 
     if not isinstance(entries, list) or not entries:
         errors.append("vendor-manifest.json must be a non-empty JSON array")
+        return None
+
+    return entries
+
+
+def _validate_manifest_schema(idx: int, entry: dict[object, object]) -> tuple[str, str] | str:
+    """Validate manifest entry keys and string prefixes, returning fields or an error message."""
+    missing = REQUIRED_KEYS - set(entry.keys())
+    if missing:
+        return f"Manifest entry #{idx} missing keys: {sorted(missing)}"
+
+    rel_path = entry["path"]
+    if not isinstance(rel_path, str) or not rel_path.startswith("vendor/"):
+        return f"Manifest entry #{idx} has invalid path: {rel_path!r}"
+
+    expected_hash = entry["sha384"]
+    if not isinstance(expected_hash, str) or not expected_hash.startswith("sha384-"):
+        return f"Manifest entry {rel_path} has invalid sha384 value"
+
+    return rel_path, expected_hash
+
+
+def _parse_manifest_entry(
+    idx: int,
+    entry: object,
+    seen_paths: set[str],
+    errors: list[str],
+) -> tuple[str, str] | None:
+    """Validate manifest entry fields and return (rel_path, expected_hash) when valid."""
+    if not isinstance(entry, dict):
+        errors.append(f"Manifest entry #{idx} is not an object")
+        return None
+
+    parsed = _validate_manifest_schema(idx, entry)
+    if isinstance(parsed, str):
+        errors.append(parsed)
+        return None
+
+    rel_path, _ = parsed
+    if rel_path in seen_paths:
+        errors.append(f"Duplicate manifest entry path: {rel_path}")
+        return None
+    seen_paths.add(rel_path)
+    return parsed
+
+
+def _validate_manifest_entry(
+    idx: int,
+    entry: object,
+    static_resolved: Path,
+    seen_paths: set[str],
+    errors: list[str],
+) -> Path | None:
+    """Validate a manifest entry, verify its file and SHA-384 digest, and return resolved path."""
+    parsed = _parse_manifest_entry(idx, entry, seen_paths, errors)
+    if parsed is None:
+        return None
+    rel_path, expected_hash = parsed
+
+    target = STATIC_ROOT / rel_path
+    if target.is_symlink():
+        errors.append(f"Vendor asset must not be a symlink: {rel_path}")
+        return None
+
+    resolved = target.resolve()
+    if static_resolved not in resolved.parents:
+        errors.append(f"Manifest path escapes static root: {rel_path}")
+        return None
+    if not resolved.is_file():
+        errors.append(f"Missing vendored file: {rel_path}")
+        return None
+
+    actual_hash = compute_sha384(resolved)
+    if actual_hash != expected_hash:
+        errors.append(
+            f"SHA-384 mismatch for {rel_path}: expected {expected_hash}, got {actual_hash}"
+        )
+    return resolved
+
+
+def _check_unmanifested_vendor_files(expected_files: set[Path], errors: list[str]) -> None:
+    """Report any files or symlinks under vendor/ that are absent from the manifest."""
+    if not VENDOR_ROOT.is_dir():
+        return
+    allowed_paths = expected_files | {MANIFEST_PATH.resolve()}
+    unexpected = [
+        item.relative_to(STATIC_ROOT)
+        for item in VENDOR_ROOT.rglob("*")
+        if (item.is_file() or item.is_symlink()) and item.resolve() not in allowed_paths
+    ]
+    errors.extend(f"Unexpected unmanifested file in vendor/: {rel}" for rel in unexpected)
+
+
+def _check_fontawesome_webfonts(expected_files: set[Path], errors: list[str]) -> None:
+    """Verify Font Awesome CSS ../webfonts/ references exist on disk and in the manifest."""
+    fa_css = VENDOR_ROOT / "fontawesome" / "css" / "all.min.css"
+    if not fa_css.is_file():
+        return
+    css_text = fa_css.read_text(encoding="utf-8")
+    refs = sorted(set(FA_WEBFONT_REF_RE.findall(css_text)))
+    if not refs:
+        errors.append("No ../webfonts/ references found in fontawesome/css/all.min.css")
+    webfonts_dir = fa_css.parent / ".." / "webfonts"
+    missing_fonts = [
+        name
+        for name in refs
+        if not (font_path := (webfonts_dir / name).resolve()).is_file()
+        or font_path not in expected_files
+    ]
+    errors.extend(
+        f"Font Awesome CSS reference missing from vendor manifest: {name}" for name in missing_fonts
+    )
+
+
+def verify_manifest(errors: list[str]) -> set[Path]:
+    """Validate vendor-manifest.json entries, SHA-384 hashes, and Font Awesome webfonts."""
+    expected_files: set[Path] = set()
+    entries = _load_manifest_json(errors)
+    if entries is None:
         return expected_files
 
     static_resolved = STATIC_ROOT.resolve()
     seen_paths: set[str] = set()
-
     for idx, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            errors.append(f"Manifest entry #{idx} is not an object")
-            continue
-        missing = REQUIRED_KEYS - set(entry.keys())
-        if missing:
-            errors.append(f"Manifest entry #{idx} missing keys: {sorted(missing)}")
-            continue
+        resolved = _validate_manifest_entry(idx, entry, static_resolved, seen_paths, errors)
+        if resolved is not None:
+            expected_files.add(resolved)
 
-        rel_path = entry["path"]
-        expected_hash = entry["sha384"]
-        if not isinstance(rel_path, str) or not rel_path.startswith("vendor/"):
-            errors.append(f"Manifest entry #{idx} has invalid path: {rel_path!r}")
-            continue
-        if rel_path in seen_paths:
-            errors.append(f"Duplicate manifest entry path: {rel_path}")
-            continue
-        seen_paths.add(rel_path)
-
-        if not isinstance(expected_hash, str) or not expected_hash.startswith("sha384-"):
-            errors.append(f"Manifest entry {rel_path} has invalid sha384 value")
-            continue
-
-        target = STATIC_ROOT / rel_path
-        if target.is_symlink():
-            errors.append(f"Vendor asset must not be a symlink: {rel_path}")
-            continue
-        resolved = target.resolve()
-        if static_resolved not in resolved.parents:
-            errors.append(f"Manifest path escapes static root: {rel_path}")
-            continue
-        if not resolved.is_file():
-            errors.append(f"Missing vendored file: {rel_path}")
-            continue
-
-        actual_hash = compute_sha384(resolved)
-        if actual_hash != expected_hash:
-            errors.append(
-                f"SHA-384 mismatch for {rel_path}: expected {expected_hash}, got {actual_hash}"
-            )
-        expected_files.add(resolved)
-
-    if VENDOR_ROOT.is_dir():
-        manifest_resolved = MANIFEST_PATH.resolve()
-        for item in VENDOR_ROOT.rglob("*"):
-            if item.is_file() or item.is_symlink():
-                item_resolved = item.resolve()
-                if item_resolved == manifest_resolved:
-                    continue
-                if item_resolved not in expected_files:
-                    rel = item.relative_to(STATIC_ROOT)
-                    errors.append(f"Unexpected unmanifested file in vendor/: {rel}")
-
-    fa_css = VENDOR_ROOT / "fontawesome" / "css" / "all.min.css"
-    if fa_css.is_file():
-        css_text = fa_css.read_text(encoding="utf-8")
-        refs = sorted(set(FA_WEBFONT_REF_RE.findall(css_text)))
-        if not refs:
-            errors.append("No ../webfonts/ references found in fontawesome/css/all.min.css")
-        for font_name in refs:
-            font_path = (fa_css.parent / ".." / "webfonts" / font_name).resolve()
-            if not font_path.is_file() or font_path not in expected_files:
-                errors.append(
-                    f"Font Awesome CSS reference missing from vendor manifest: {font_name}"
-                )
-
+    _check_unmanifested_vendor_files(expected_files, errors)
+    _check_fontawesome_webfonts(expected_files, errors)
     return expected_files
+
+
+def _check_common_asset_text(rel: Path, text: str, errors: list[str]) -> None:
+    """Scan frontend asset text for external URLs and forbidden browser storage references."""
+    url_hits = EXTERNAL_URL_RE.findall(text)
+    if url_hits:
+        errors.append(f"External URL reference(s) in {rel}: {url_hits[:5]}")
+
+    storage_hits = STORAGE_REF_RE.findall(text)
+    if storage_hits:
+        errors.append(
+            f"Forbidden browser storage reference(s) in {rel}: {sorted(set(storage_hits))}"
+        )
+
+
+def _check_html_asset(rel: Path, text: str, errors: list[str]) -> None:
+    """Inspect HTML content for CSP violations and broken or unprefixed asset references."""
+    inspector = _StaticHTMLInspector(rel, errors)
+    inspector.feed(text)
+    inspector.finalize()
+
+    unprefixed = [ref for ref in inspector.asset_refs if ref.startswith(("vendor/", "css/", "js/"))]
+    errors.extend(
+        f"Unprefixed relative asset path in {rel} (use /static/): {ref}" for ref in unprefixed
+    )
+    missing_static = [
+        ref
+        for ref in inspector.asset_refs
+        if ref.startswith("/static/") and not (STATIC_ROOT / ref.removeprefix("/static/")).is_file()
+    ]
+    errors.extend(f"Missing referenced static asset in {rel}: {ref}" for ref in missing_static)
+
+
+def _check_js_asset(rel: Path, text: str, errors: list[str]) -> None:
+    """Scan JavaScript source for inline style mutations and dangerous DOM/eval sinks."""
+    if SET_STYLE_ATTR_RE.search(text):
+        errors.append(f"setAttribute('style', ...) call found in {rel}")
+    sink_hits = DANGEROUS_SINK_RE.findall(text)
+    if sink_hits:
+        errors.append(f"Dangerous JS sink(s) in {rel}: {sorted(set(sink_hits))}")
 
 
 def verify_app_sources(errors: list[str]) -> None:
@@ -207,43 +316,17 @@ def verify_app_sources(errors: list[str]) -> None:
         STATIC_ROOT / "css" / "style.css",
         STATIC_ROOT / "js" / "app.js",
     ]
+    suffix_checks = {".html": _check_html_asset, ".js": _check_js_asset}
     for path in targets:
         if not path.is_file():
             errors.append(f"Missing frontend file: {path.relative_to(REPO_ROOT)}")
             continue
         text = path.read_text(encoding="utf-8")
         rel = path.relative_to(REPO_ROOT)
-
-        url_hits = EXTERNAL_URL_RE.findall(text)
-        if url_hits:
-            errors.append(f"External URL reference(s) in {rel}: {url_hits[:5]}")
-
-        storage_hits = STORAGE_REF_RE.findall(text)
-        if storage_hits:
-            errors.append(
-                f"Forbidden browser storage reference(s) in {rel}: {sorted(set(storage_hits))}"
-            )
-
-        if path.suffix == ".html":
-            inspector = _StaticHTMLInspector(rel, errors)
-            inspector.feed(text)
-            inspector.finalize()
-
-            for asset_ref in inspector.asset_refs:
-                if asset_ref.startswith(("vendor/", "css/", "js/")):
-                    errors.append(
-                        f"Unprefixed relative asset path in {rel} (use /static/): {asset_ref}"
-                    )
-                if asset_ref.startswith("/static/"):
-                    target_asset = STATIC_ROOT / asset_ref.removeprefix("/static/")
-                    if not target_asset.is_file():
-                        errors.append(f"Missing referenced static asset in {rel}: {asset_ref}")
-        elif path.suffix == ".js":
-            if SET_STYLE_ATTR_RE.search(text):
-                errors.append(f"setAttribute('style', ...) call found in {rel}")
-            sink_hits = DANGEROUS_SINK_RE.findall(text)
-            if sink_hits:
-                errors.append(f"Dangerous JS sink(s) in {rel}: {sorted(set(sink_hits))}")
+        _check_common_asset_text(rel, text, errors)
+        checker = suffix_checks.get(path.suffix)
+        if checker is not None:
+            checker(rel, text, errors)
 
     if LEGACY_STATIC_ROOT.exists():
         errors.append(
@@ -258,9 +341,8 @@ def main() -> int:
     verify_app_sources(errors)
 
     if errors:
-        print("verify-vendor: FAILED", file=sys.stderr)
-        for err in errors:
-            print(f"  - {err}", file=sys.stderr)
+        details = "\n".join(f"  - {err}" for err in errors)
+        print(f"verify-vendor: FAILED\n{details}", file=sys.stderr)
         return 1
 
     print(

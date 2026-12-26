@@ -33,6 +33,47 @@ def _split_segments(text: str) -> list[str]:
     return segments
 
 
+def _build_bounded_words(text: str, *, max_chars: int) -> tuple[list[str], set[int]]:
+    """Split segments into max_chars-bounded words and record segment boundary indices."""
+    words: list[str] = []
+    boundaries: set[int] = set()
+    for segment in _split_segments(text):
+        for word in segment.split():
+            words.extend(word[i : i + max_chars] for i in range(0, len(word), max_chars))
+        boundaries.add(len(words))
+    return words, boundaries
+
+
+def _scan_chunk_window(
+    words: list[str],
+    boundaries: set[int],
+    start: int,
+    previous_end: int,
+    max_tokens: int,
+) -> tuple[int, int]:
+    """Scan the next token/char-bounded chunk window and return resolved (start, end)."""
+    max_chars = max_tokens * 4
+    while True:
+        end = start
+        last_boundary = start
+        chars = 0
+        for word in words[start : start + max_tokens]:
+            needed = len(word) + int(end > start)
+            if chars + needed > max_chars:
+                break
+            chars += needed
+            end += 1
+            if end in boundaries:
+                last_boundary = end
+
+        # Prefer a sentence/paragraph break, but never emit overlap as a new passage.
+        if last_boundary > previous_end:
+            end = last_boundary
+        if end > previous_end:
+            return start, end
+        start = previous_end
+
+
 def chunk_text(
     text: str,
     *,
@@ -51,37 +92,18 @@ def chunk_text(
     prefix = doc_prefix or hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:8]
 
     # Enforce both terms of estimate_tokens, including a long, unspaced OCR run.
-    max_chars = max_tokens * 4
-    words: list[str] = []
-    boundaries: set[int] = set()
-    for segment in _split_segments(cleaned):
-        for word in segment.split():
-            words.extend(word[i : i + max_chars] for i in range(0, len(word), max_chars))
-        boundaries.add(len(words))
-
+    words, boundaries = _build_bounded_words(cleaned, max_chars=max_tokens * 4)
     chunks: list[ChunkInfo] = []
     page_tag = f"p{page_number}_" if page_number is not None else ""
-    start = previous_end = 0
-    while True:
-        end = start
-        last_boundary = start
-        chars = 0
-        for word in words[start : start + max_tokens]:
-            needed = len(word) + int(end > start)
-            if chars + needed > max_chars:
-                break
-            chars += needed
-            end += 1
-            if end in boundaries:
-                last_boundary = end
-
-        # Prefer a sentence/paragraph break, but never emit overlap as a new passage.
-        if last_boundary > previous_end:
-            end = last_boundary
-        if end <= previous_end:
-            start = previous_end
-            continue
-
+    start = previous_end = end = 0
+    while end < len(words):
+        start, end = _scan_chunk_window(
+            words,
+            boundaries,
+            start,
+            previous_end,
+            max_tokens,
+        )
         chunk_body = " ".join(words[start:end])
         chunks.append(
             ChunkInfo(
@@ -91,7 +113,6 @@ def chunk_text(
                 token_estimate=estimate_tokens(chunk_body),
             )
         )
-        if end == len(words):
-            return chunks
         previous_end = end
         start = max(start + 1, end - overlap)
+    return chunks

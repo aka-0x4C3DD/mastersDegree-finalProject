@@ -48,6 +48,48 @@ jobs:
       - name: Lint (ruff check)
         run: uv run --no-sync ruff check src tests scripts
 
+      - name: Verify 100% Python docstring coverage (src & scripts)
+        run: |
+          uv run --no-sync python - <<'PY'
+          import ast
+          from pathlib import Path
+          import sys
+
+          targets = sorted(
+              path
+              for root in (Path("src/clinicalgpt"), Path("scripts"))
+              for path in root.rglob("*.py")
+              if path.is_file()
+          )
+          total = 0
+          missing: list[str] = []
+          for path in targets:
+              tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+              for node in ast.walk(tree):
+                  if isinstance(
+                      node,
+                      (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                  ):
+                      total += 1
+                      if not ast.get_docstring(node):
+                          name = getattr(node, "name", "<module>")
+                          line = getattr(node, "lineno", 1)
+                          missing.append(f"{path}:{line}: {type(node).__name__} {name}")
+
+          if not targets or total == 0:
+              print("ERROR: No Python files found under src/clinicalgpt or scripts.", file=sys.stderr)
+              sys.exit(1)
+
+          covered = total - len(missing)
+          pct = (covered / total) * 100.0
+          print(f"Python docstring coverage: {covered}/{total} ({pct:.2f}%) across {len(targets)} files")
+          if missing:
+              print("Missing docstrings:", file=sys.stderr)
+              for item in missing:
+                  print(f"  - {item}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
       - name: Type check (mypy)
         run: uv run --no-sync mypy --strict src scripts tests
 

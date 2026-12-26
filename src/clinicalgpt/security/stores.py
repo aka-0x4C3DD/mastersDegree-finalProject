@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol, Self
 
 from clinicalgpt.schemas.auth import Role
 from clinicalgpt.schemas.chat import ChatMessage, ConversationDetail, ConversationSummary
@@ -300,44 +300,51 @@ def _open_secure_sqlite(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-class SQLiteEncryptedSessionStore:
-    """SQLite-backed session store encrypting session payloads with AES-256-GCM."""
+class _SQLiteEncryptedStoreBase:
+    """Shared connection lifecycle and schema initialization for encrypted SQLite stores."""
+
+    _SCHEMA_STATEMENTS: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, db_path: Path, cipher: EnvelopeCipher) -> None:
-        """Open the encrypted session database and initialize its schema."""
+        """Open the encrypted SQLite database, initialize schema, and lock permissions."""
         self._db_path = Path(db_path)
         self._cipher = cipher
         self._lock = threading.Lock()
         self._conn = _open_secure_sqlite(self._db_path)
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS encrypted_sessions (
-                session_id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                expires_at REAL NOT NULL,
-                envelope BLOB NOT NULL
-            )
-            """
-        )
-        self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_sessions_user ON encrypted_sessions (user_id)"
-        )
+        for stmt in self._SCHEMA_STATEMENTS:
+            self._conn.execute(stmt)
         self._conn.commit()
         # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(self._db_path, 0o600)
 
     def close(self) -> None:
-        """Close the SQLite session store connection under lock."""
+        """Close the SQLite store connection under lock."""
         with self._lock:
             self._conn.close()
 
-    def __enter__(self) -> SQLiteEncryptedSessionStore:
-        """Enter the context manager and return this session store."""
+    def __enter__(self) -> Self:
+        """Enter the context manager and return this store instance."""
         return self
 
     def __exit__(self, *_: object) -> None:
         """Exit the context manager and close the database connection."""
         self.close()
+
+
+class SQLiteEncryptedSessionStore(_SQLiteEncryptedStoreBase):
+    """SQLite-backed session store encrypting session payloads with AES-256-GCM."""
+
+    _SCHEMA_STATEMENTS: ClassVar[tuple[str, ...]] = (
+        """
+        CREATE TABLE IF NOT EXISTS encrypted_sessions (
+            session_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            envelope BLOB NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_sessions_user ON encrypted_sessions (user_id)",
+    )
 
     def _serialize(self, record: SessionRecord) -> bytes:
         """Encrypt a SessionRecord into a serialized envelope blob."""
@@ -473,54 +480,30 @@ class SQLiteEncryptedSessionStore:
             return cur.rowcount
 
 
-class SQLiteEncryptedChatStore:
+class SQLiteEncryptedChatStore(_SQLiteEncryptedStoreBase):
     """SQLite WAL chat store with AES-256-GCM envelope encryption (zero plaintext on disk)."""
 
-    def __init__(self, db_path: Path, cipher: EnvelopeCipher) -> None:
-        """Open the encrypted conversation database and initialize its schema."""
-        self._db_path = Path(db_path)
-        self._cipher = cipher
-        self._lock = threading.Lock()
-        self._conn = _open_secure_sqlite(self._db_path)
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS encrypted_conversations (
-                user_id TEXT NOT NULL,
-                conversation_id TEXT NOT NULL,
-                key_id TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                expires_at REAL NOT NULL,
-                message_count INTEGER NOT NULL,
-                envelope BLOB NOT NULL,
-                PRIMARY KEY (user_id, conversation_id)
-            )
-            """
+    _SCHEMA_STATEMENTS: ClassVar[tuple[str, ...]] = (
+        """
+        CREATE TABLE IF NOT EXISTS encrypted_conversations (
+            user_id TEXT NOT NULL,
+            conversation_id TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            expires_at REAL NOT NULL,
+            message_count INTEGER NOT NULL,
+            envelope BLOB NOT NULL,
+            PRIMARY KEY (user_id, conversation_id)
         )
-        self._conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_conv_expires ON encrypted_conversations (expires_at)"
-        )
-        self._conn.commit()
-        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
-        os.chmod(self._db_path, 0o600)
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_conv_expires ON encrypted_conversations (expires_at)",
+    )
 
     @property
     def is_persistent(self) -> bool:
         """Return True because conversations are persisted in encrypted SQLite."""
         return True
-
-    def close(self) -> None:
-        """Close the SQLite chat store connection under lock."""
-        with self._lock:
-            self._conn.close()
-
-    def __enter__(self) -> SQLiteEncryptedChatStore:
-        """Enter the context manager and return this chat store."""
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        """Exit the context manager and close the database connection."""
-        self.close()
 
     def save_conversation(
         self,

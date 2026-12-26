@@ -1,0 +1,17 @@
+paths:
+  - "src/clinicalgpt"
+  - "scripts"
+verbose: 2
+fail_under: 100.0
+skip_magic: false
+skip_file_doc: false
+skip_init: false
+skip_class_def: false
+skip_private: false
+follow_links: false
+ignore_patterns:
+  - ".*tests/.*"
+  - ".*static/vendor/.*"
+  - ".*graphify-out/.*"
+  - ".*\\.venv/.*"
+  - ".*\\.qlty/.*"

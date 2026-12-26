@@ -120,12 +120,11 @@ async def auth_callback(
     return response
 
 
-@router.post("/logout")
+@router.post("/logout", dependencies=[Depends(verify_csrf_and_origin)])
 async def auth_logout(
     request: Request,
     response: Response,
     wipe_history: bool = Query(default=False),
-    _: None = Depends(verify_csrf_and_origin),
     settings: Settings = Depends(get_settings_dep),  # noqa: B008
     session_store: SessionStore = Depends(get_session_store),  # noqa: B008
     chat_store: ChatStore = Depends(get_chat_store),  # noqa: B008

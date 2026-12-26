@@ -19,6 +19,27 @@ from clinicalgpt.security.logging import get_logger
 logger = get_logger("providers.hf_router")
 
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+_RETRYABLE_TRANSPORT_ERRORS = (
+    openai.APIConnectionError,
+    openai.APITimeoutError,
+    httpx.TransportError,
+    httpx2.TransportError,
+)
+
+
+def _should_retry_exception(exc: Exception) -> bool:
+    """Return True when an exception represents a transient retryable provider failure."""
+    if isinstance(exc, openai.APIStatusError):
+        return exc.status_code in _RETRYABLE_STATUS
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in _RETRYABLE_STATUS
+    return isinstance(exc, _RETRYABLE_TRANSPORT_ERRORS)
+
+
+def _jittered_backoff_delay(attempt: int, *, base_delay_s: float, max_delay_s: float) -> float:
+    """Compute bounded exponential backoff delay with cryptographic multiplicative jitter."""
+    delay = min(max_delay_s, base_delay_s * (2 ** (attempt - 1)))
+    return delay + (secrets.randbelow(1000) / 1000.0) * (delay * 0.25)
 
 
 def validate_service_base_url(base_url: str, *, require_https: bool = True) -> str:
@@ -81,40 +102,28 @@ async def retry_async[T](
     """Execute async operation with bounded exponential backoff + jitter on transient errors."""
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
-    last_exc: Exception
     attempt = 0
     while True:
         attempt += 1
         try:
             return await operation()
-        except openai.APIStatusError as exc:
-            last_exc = exc
-            if exc.status_code not in _RETRYABLE_STATUS or attempt == max_attempts:
+        except Exception as exc:
+            if attempt == max_attempts or not _should_retry_exception(exc):
                 raise
-        except (
-            openai.APIConnectionError,
-            openai.APITimeoutError,
-            httpx.TransportError,
-            httpx2.TransportError,
-        ) as exc:
-            last_exc = exc
-            if attempt == max_attempts:
-                raise
-        except httpx.HTTPStatusError as exc:
-            last_exc = exc
-            if exc.response.status_code not in _RETRYABLE_STATUS or attempt == max_attempts:
-                raise
-        delay = min(max_delay_s, base_delay_s * (2 ** (attempt - 1)))
-        delay += (secrets.randbelow(1000) / 1000.0) * (delay * 0.25)
-        logger.warning(
-            "provider_retrying",
-            extra={
-                "event": operation_name,
-                "error_type": type(last_exc).__name__,
-                "count": attempt,
-            },
-        )
-        await asyncio.sleep(delay)
+            delay = _jittered_backoff_delay(
+                attempt,
+                base_delay_s=base_delay_s,
+                max_delay_s=max_delay_s,
+            )
+            logger.warning(
+                "provider_retrying",
+                extra={
+                    "event": operation_name,
+                    "error_type": type(exc).__name__,
+                    "count": attempt,
+                },
+            )
+            await asyncio.sleep(delay)
 
 
 @dataclass

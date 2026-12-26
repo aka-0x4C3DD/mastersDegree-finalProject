@@ -110,7 +110,6 @@ class MockLLMProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock LLM provider."""
-        return None
 
 
 class MockDocumentOCRProvider:
@@ -180,7 +179,6 @@ class MockDocumentOCRProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock OCR provider."""
-        return None
 
 
 class MockMedicalVisionProvider:
@@ -226,7 +224,6 @@ class MockMedicalVisionProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock vision provider."""
-        return None
 
 
 class MockBioNERProvider:
@@ -277,7 +274,6 @@ class MockBioNERProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock BioNER provider."""
-        return None
 
 
 class MockEmbeddingProvider:
@@ -332,7 +328,6 @@ class MockEmbeddingProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock embedding provider."""
-        return None
 
 
 class MockRerankerProvider:
@@ -378,7 +373,6 @@ class MockRerankerProvider:
 
     async def aclose(self) -> None:
         """No-op close hook for the mock reranker provider."""
-        return None
 
 
 __all__ = [

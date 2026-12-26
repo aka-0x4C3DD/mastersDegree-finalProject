@@ -11,9 +11,8 @@ from clinicalgpt.config.defaults import ModelEntry
 from clinicalgpt.providers.base import ProviderHealth, ProviderNotReadyError
 from clinicalgpt.providers.local_transformers.device import detect_device
 from clinicalgpt.providers.local_transformers.runtime import (
-    build_safe_load_kwargs,
-    build_tokenizer_kwargs,
     is_local_torch_installed,
+    load_pinned_safetensors_pair,
     require_local_torch,
     validate_model_entry,
 )
@@ -43,34 +42,13 @@ class LocalRerankerProvider:
 
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-        tok_kwargs = build_tokenizer_kwargs(self._entry, hf_token=self._hf_token)
-        tok_kwargs.pop("revision", None)
-        tok_kwargs.pop("trust_remote_code", None)
-        model_kwargs = build_safe_load_kwargs(
+        self._tokenizer, self._model = load_pinned_safetensors_pair(
             self._entry,
             hf_token=self._hf_token,
-            device_map=None,
-            low_cpu_mem_usage=self._device_info.low_cpu_mem_usage,
+            device_info=self._device_info,
+            loader_cls=AutoTokenizer,
+            model_cls=AutoModelForSequenceClassification,
         )
-        model_kwargs.pop("revision", None)
-        model_kwargs.pop("trust_remote_code", None)
-        model_kwargs.pop("use_safetensors", None)
-        self._tokenizer = AutoTokenizer.from_pretrained(
-            self._entry.repo_id,
-            revision=self._entry.revision,
-            trust_remote_code=False,
-            **tok_kwargs,
-        )
-        self._model = AutoModelForSequenceClassification.from_pretrained(
-            self._entry.repo_id,
-            revision=self._entry.revision,
-            trust_remote_code=False,
-            use_safetensors=True,
-            **model_kwargs,
-        )
-        if self._device_info.device != "cpu":
-            self._model = self._model.to(self._device_info.device)
-        self._model.eval()
         return self._tokenizer, self._model
 
     def _rerank_sync(

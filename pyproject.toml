@@ -81,8 +81,11 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S", "SIM", "ASYNC", "RUF", "FURB", "PERF", "PIE"]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "ASYNC", "RUF", "FURB", "PERF", "PIE", "RET", "C901", "PLR0911", "PLR0912", "PLR0915"]
 ignore = ["S101"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S105", "S106", "S107", "S108", "S311"]
@@ -119,3 +122,6 @@ addopts = "-q --strict-markers -m 'not live'"
 markers = [
     "live: opt-in live network/model smoke tests (excluded by default)",
 ]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv", "graphify-out", ".qlty"]

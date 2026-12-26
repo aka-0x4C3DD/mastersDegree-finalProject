@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from clinicalgpt.api.deps import get_document_service, get_settings_dep
 from clinicalgpt.config.settings import Settings
-from clinicalgpt.schemas.auth import Role, UserPrincipal
+from clinicalgpt.schemas.auth import Role
 from clinicalgpt.schemas.documents import DocumentAnalysisResponse
 from clinicalgpt.security.auth import require_role, verify_csrf_and_origin
 from clinicalgpt.security.logging import get_request_id
@@ -18,11 +18,13 @@ from clinicalgpt.services.parsers.text_parser import ParseError
 router = APIRouter(prefix="/api/v1", tags=["documents"])
 
 
-@router.post("/documents", response_model=DocumentAnalysisResponse)
+@router.post(
+    "/documents",
+    response_model=DocumentAnalysisResponse,
+    dependencies=[Depends(verify_csrf_and_origin), Depends(require_role(Role.UPLOADER))],
+)
 async def upload_document(
     file: UploadFile = File(...),  # noqa: B008
-    _: None = Depends(verify_csrf_and_origin),
-    _principal: UserPrincipal = Depends(require_role(Role.UPLOADER)),  # noqa: B008
     settings: Settings = Depends(get_settings_dep),  # noqa: B008
     document_service: DocumentService = Depends(get_document_service),  # noqa: B008
 ) -> DocumentAnalysisResponse:

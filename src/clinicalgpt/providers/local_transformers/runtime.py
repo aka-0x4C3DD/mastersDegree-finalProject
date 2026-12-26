@@ -87,3 +87,47 @@ def resolve_dtype_kwarg(model_cls: Any, dtype: object) -> dict[str, object]:
     if "dtype" in params:
         return {"dtype": dtype}
     return {"torch_dtype": dtype}
+
+
+def load_pinned_safetensors_pair(
+    entry: ModelEntry,
+    *,
+    hf_token: str | None,
+    device_info: Any,
+    loader_cls: Any,
+    model_cls: Any,
+) -> tuple[Any, Any]:
+    """Lazily load and eval a pinned safetensors preprocessor/tokenizer and model pair."""
+    require_local_torch()
+    validated = validate_model_entry(entry)
+    tok_kwargs = build_tokenizer_kwargs(validated, hf_token=hf_token)
+    tok_kwargs.pop("revision", None)
+    tok_kwargs.pop("trust_remote_code", None)
+
+    model_kwargs = build_safe_load_kwargs(
+        validated,
+        hf_token=hf_token,
+        device_map=None,
+        low_cpu_mem_usage=device_info.low_cpu_mem_usage,
+    )
+    model_kwargs.pop("revision", None)
+    model_kwargs.pop("trust_remote_code", None)
+    model_kwargs.pop("use_safetensors", None)
+
+    loader = loader_cls.from_pretrained(
+        validated.repo_id,
+        revision=validated.revision,
+        trust_remote_code=False,
+        **tok_kwargs,
+    )
+    model = model_cls.from_pretrained(
+        validated.repo_id,
+        revision=validated.revision,
+        trust_remote_code=False,
+        use_safetensors=True,
+        **model_kwargs,
+    )
+    if device_info.device != "cpu":
+        model = model.to(device_info.device)
+    model.eval()
+    return loader, model

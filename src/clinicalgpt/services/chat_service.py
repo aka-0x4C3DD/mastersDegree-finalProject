@@ -124,12 +124,15 @@ class ChatService:
 
     def _can_persist(self, principal: UserPrincipal, req: ChatRequest) -> bool:
         """Return True only when opt-in, config, store, and OIDC auth allow saving."""
-        return bool(
-            req.persist
-            and self._persistence_cfg.enabled
-            and self._chat_store is not None
-            and self._chat_store.is_persistent
-            and principal.auth_method == "oidc"
+        if self._chat_store is None:
+            return False
+        return all(
+            (
+                req.persist,
+                self._persistence_cfg.enabled,
+                self._chat_store.is_persistent,
+                principal.auth_method == "oidc",
+            )
         )
 
     def _build_messages(

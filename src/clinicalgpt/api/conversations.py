@@ -50,11 +50,10 @@ async def get_conversation(
     return detail
 
 
-@router.delete("/{conversation_id}")
+@router.delete("/{conversation_id}", dependencies=[Depends(verify_csrf_and_origin)])
 async def delete_conversation(
     conversation_id: str,
     response: Response,
-    _: None = Depends(verify_csrf_and_origin),
     principal: UserPrincipal = Depends(require_role(Role.READER)),  # noqa: B008
     chat_store: ChatStore = Depends(get_chat_store),  # noqa: B008
 ) -> dict[str, object]:
@@ -74,10 +73,9 @@ async def delete_conversation(
     return {"deleted": True, "conversation_id": conversation_id}
 
 
-@router.delete("")
+@router.delete("", dependencies=[Depends(verify_csrf_and_origin)])
 async def delete_all_conversations(
     response: Response,
-    _: None = Depends(verify_csrf_and_origin),
     principal: UserPrincipal = Depends(require_role(Role.READER)),  # noqa: B008
     chat_store: ChatStore = Depends(get_chat_store),  # noqa: B008
 ) -> dict[str, object]:

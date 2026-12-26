@@ -33,6 +33,21 @@ class EgressError(RuntimeError):
     """Raised when an outbound request violates SSRF, timeout, size, or circuit policy."""
 
 
+def _is_non_global_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True if addr is non-global or falls in private/loopback/reserved classes."""
+    return any(
+        (
+            addr.is_private,
+            addr.is_loopback,
+            addr.is_link_local,
+            addr.is_multicast,
+            addr.is_reserved,
+            addr.is_unspecified,
+            not addr.is_global,
+        )
+    )
+
+
 def _is_forbidden_ip(ip_str: str) -> bool:
     """Return True for loopback, private, link-local, CGNAT, multicast, reserved, or mapped IPv4."""
     try:
@@ -43,20 +58,12 @@ def _is_forbidden_ip(ip_str: str) -> bool:
     if isinstance(addr, ipaddress.IPv6Address):
         if addr.ipv4_mapped is not None:
             return _is_forbidden_ip(str(addr.ipv4_mapped))
-        if addr in _IPV6_ULA or addr in _IPV6_LINK_LOCAL or addr in _IPV6_DOCS:
+        if any(addr in net for net in (_IPV6_ULA, _IPV6_LINK_LOCAL, _IPV6_DOCS)):
             return True
-    elif addr in _CGNAT_NETWORK or addr in _IPV4_ZERO_NETWORK or addr in _IPV4_BENCHMARK:
+    elif any(addr in net for net in (_CGNAT_NETWORK, _IPV4_ZERO_NETWORK, _IPV4_BENCHMARK)):
         return True
 
-    return (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_multicast
-        or addr.is_reserved
-        or addr.is_unspecified
-        or not addr.is_global
-    )
+    return _is_non_global_address(addr)
 
 
 def _is_ip_literal(hostname: str) -> bool:
@@ -144,6 +151,49 @@ def _default_resolver(hostname: str, port: int) -> list[str]:
             if ip not in ips:
                 ips.append(ip)
     return ips
+
+
+def _resolve_redirect_url(
+    response: httpx.Response,
+    current_url: str,
+    *,
+    hop: int,
+    max_redirects: int,
+) -> str | None:
+    """Return the next redirect URL when permitted, or None for non-redirect responses."""
+    if response.status_code not in {301, 302, 303, 307, 308}:
+        return None
+    if hop >= max_redirects:
+        raise EgressError("HTTP redirect blocked by egress policy")
+    location = response.headers.get("location")
+    if not location:
+        raise EgressError("Redirect missing Location header")
+    return urljoin(current_url, location)
+
+
+def _check_content_length_header(response: httpx.Response, max_response_bytes: int) -> None:
+    """Reject responses whose numeric Content-Length header exceeds max_response_bytes."""
+    content_length = response.headers.get("content-length")
+    if content_length is None:
+        return
+    try:
+        declared = int(content_length)
+    except ValueError:
+        return
+    if declared > max_response_bytes:
+        raise EgressError("Outbound response exceeded Content-Length cap")
+
+
+async def _read_bounded_body(response: httpx.Response, max_response_bytes: int) -> bytes:
+    """Stream response chunks while enforcing max_response_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > max_response_bytes:
+            raise EgressError("Outbound response body exceeded maximum byte cap")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @dataclass
@@ -309,38 +359,23 @@ class SafeEgressClient:
                     headers=req_headers,
                     extensions=extensions,
                 ) as response:
-                    if response.status_code in {301, 302, 303, 307, 308}:
-                        if hop >= max_redirects:
-                            raise EgressError("HTTP redirect blocked by egress policy")
-                        location = response.headers.get("location")
-                        if not location:
-                            raise EgressError("Redirect missing Location header")
-                        current_url = urljoin(current_url, location)
+                    redirect_url = _resolve_redirect_url(
+                        response, current_url, hop=hop, max_redirects=max_redirects
+                    )
+                    if redirect_url is not None:
+                        current_url = redirect_url
                         current_params = None
                         continue
 
-                    content_length = response.headers.get("content-length")
-                    if content_length is not None:
-                        try:
-                            if int(content_length) > self._max_response_bytes:
-                                raise EgressError("Outbound response exceeded Content-Length cap")
-                        except ValueError:
-                            pass
-
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > self._max_response_bytes:
-                            raise EgressError("Outbound response body exceeded maximum byte cap")
-                        chunks.append(chunk)
+                    _check_content_length_header(response, self._max_response_bytes)
+                    body = await _read_bounded_body(response, self._max_response_bytes)
 
                     if response.status_code >= 500:
                         self._record_failure(hostname)
                     else:
                         self._record_success(hostname)
                     resp_headers = {k.lower(): v for k, v in response.headers.items()}
-                    return response.status_code, resp_headers, b"".join(chunks)
+                    return response.status_code, resp_headers, body
             except EgressError:
                 self._record_failure(hostname)
                 raise

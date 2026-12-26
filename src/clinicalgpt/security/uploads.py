@@ -46,6 +46,18 @@ _JPEG_MAGIC = b"\xff\xd8\xff"
 _PDF_MAGIC = b"%PDF-"
 _ZIP_MAGIC = b"PK\x03\x04"
 
+_IMAGE_MAGIC: dict[str, tuple[bytes, str]] = {
+    ".png": (_PNG_MAGIC, "PNG"),
+    ".jpg": (_JPEG_MAGIC, "JPEG"),
+    ".jpeg": (_JPEG_MAGIC, "JPEG"),
+}
+
+_EXTRA_COMPATIBLE_MIMES: dict[str, set[str]] = {
+    ".jpg": {"image/jpg"},
+    ".jpeg": {"image/jpg"},
+    ".csv": {"text/plain", "application/vnd.ms-excel"},
+}
+
 
 class UploadValidationError(ValueError):
     """Raised when an uploaded file fails size, MIME, magic-byte, or structural validation."""
@@ -66,9 +78,7 @@ class ValidatedUpload:
 def sanitize_filename(filename: str) -> str:
     """Strip directories and unsafe characters from user-supplied filenames."""
     base = Path(filename or "upload").name
-    cleaned = _SAFE_NAME_RE.sub("_", base).strip("._")
-    if not cleaned:
-        cleaned = "upload"
+    cleaned = _SAFE_NAME_RE.sub("_", base).strip("._") or "upload"
     return cleaned[:128]
 
 
@@ -149,6 +159,77 @@ def _validate_office_zip(
         raise UploadValidationError("Corrupted Office archive") from exc
 
 
+def _resolve_expected_mime(ext: str, *, allow_office: bool) -> str:
+    """Resolve the expected MIME type for an allowed file extension."""
+    if ext in _OFFICE_EXTENSIONS:
+        if not allow_office:
+            raise UploadValidationError(
+                "Office document parsing requires optional extra: uv sync --extra office"
+            )
+        return _OFFICE_EXTENSIONS[ext]
+    if ext in _CORE_EXTENSIONS:
+        return _CORE_EXTENSIONS[ext]
+    raise UploadValidationError(f"Unsupported file extension {ext!r}")
+
+
+def _check_declared_content_type(
+    ext: str,
+    expected_mime: str,
+    declared_content_type: str | None,
+) -> None:
+    """Ensure a non-empty declared Content-Type header is compatible with ext."""
+    if not declared_content_type:
+        return
+    declared = declared_content_type.split(";", 1)[0].strip().lower()
+    compatible = {expected_mime, "application/octet-stream"}
+    compatible.update(_EXTRA_COMPATIBLE_MIMES.get(ext, ()))
+    if declared and declared not in compatible:
+        raise UploadValidationError(
+            f"Declared Content-Type {declared!r} mismatches extension {ext!r}"
+        )
+
+
+def _validate_text_or_json(data: bytes, ext: str, max_json_depth: int) -> None:
+    """Validate UTF-8 text uploads and enforce JSON syntax and nesting limits."""
+    if not _looks_like_text(data):
+        msg = (
+            "JSON upload is not valid UTF-8"
+            if ext == ".json"
+            else f"File content is not valid UTF-8 text for {ext}"
+        )
+        raise UploadValidationError(msg)
+    if ext != ".json":
+        return
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise UploadValidationError("Uploaded JSON is malformed") from exc
+    _check_json_depth(parsed, max_json_depth)
+
+
+def _validate_magic_and_structure(
+    data: bytes,
+    ext: str,
+    cfg: UploadConfig,
+) -> tuple[int, int] | None:
+    """Verify magic bytes and structural safety limits for the validated extension."""
+    if ext == ".pdf":
+        if not data.startswith(_PDF_MAGIC):
+            raise UploadValidationError("File content does not match PDF magic bytes")
+        return None
+    image_spec = _IMAGE_MAGIC.get(ext)
+    if image_spec is not None:
+        magic, label = image_spec
+        if not data.startswith(magic):
+            raise UploadValidationError(f"File content does not match {label} magic bytes")
+        return _validate_image(data, cfg.max_image_pixels)
+    if ext in {".txt", ".csv", ".json"}:
+        _validate_text_or_json(data, ext, cfg.max_json_depth)
+        return None
+    _validate_office_zip(data, ext, max_uncompressed_bytes=cfg.max_bytes * 10)
+    return None
+
+
 def validate_upload(
     filename: str,
     data: bytes,
@@ -168,54 +249,9 @@ def validate_upload(
 
     safe_name = sanitize_filename(filename)
     ext = Path(safe_name).suffix.lower()
-    if ext in _OFFICE_EXTENSIONS:
-        if not allow_office:
-            raise UploadValidationError(
-                "Office document parsing requires optional extra: uv sync --extra office"
-            )
-        expected_mime = _OFFICE_EXTENSIONS[ext]
-    elif ext in _CORE_EXTENSIONS:
-        expected_mime = _CORE_EXTENSIONS[ext]
-    else:
-        raise UploadValidationError(f"Unsupported file extension {ext!r}")
-
-    if declared_content_type:
-        declared = declared_content_type.split(";", 1)[0].strip().lower()
-        compatible = {expected_mime, "application/octet-stream"}
-        if ext in {".jpg", ".jpeg"}:
-            compatible.add("image/jpg")
-        if ext == ".csv":
-            compatible.update({"text/plain", "application/vnd.ms-excel"})
-        if declared and declared not in compatible:
-            raise UploadValidationError(
-                f"Declared Content-Type {declared!r} mismatches extension {ext!r}"
-            )
-
-    dimensions: tuple[int, int] | None = None
-    if ext == ".pdf":
-        if not data.startswith(_PDF_MAGIC):
-            raise UploadValidationError("File content does not match PDF magic bytes")
-    elif ext == ".png":
-        if not data.startswith(_PNG_MAGIC):
-            raise UploadValidationError("File content does not match PNG magic bytes")
-        dimensions = _validate_image(data, cfg.max_image_pixels)
-    elif ext in {".jpg", ".jpeg"}:
-        if not data.startswith(_JPEG_MAGIC):
-            raise UploadValidationError("File content does not match JPEG magic bytes")
-        dimensions = _validate_image(data, cfg.max_image_pixels)
-    elif ext in {".txt", ".csv"}:
-        if not _looks_like_text(data):
-            raise UploadValidationError(f"File content is not valid UTF-8 text for {ext}")
-    elif ext == ".json":
-        if not _looks_like_text(data):
-            raise UploadValidationError("JSON upload is not valid UTF-8")
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (ValueError, RecursionError) as exc:
-            raise UploadValidationError("Uploaded JSON is malformed") from exc
-        _check_json_depth(parsed, cfg.max_json_depth)
-    else:  # Only validated Office extensions remain.
-        _validate_office_zip(data, ext, max_uncompressed_bytes=cfg.max_bytes * 10)
+    expected_mime = _resolve_expected_mime(ext, allow_office=allow_office)
+    _check_declared_content_type(ext, expected_mime, declared_content_type)
+    dimensions = _validate_magic_and_structure(data, ext, cfg)
 
     return ValidatedUpload(
         safe_filename=safe_name,

@@ -9,7 +9,7 @@ from clinicalgpt import __version__
 from clinicalgpt.api.deps import get_providers, get_settings_dep
 from clinicalgpt.config.settings import Settings
 from clinicalgpt.providers.registry import ProviderRegistry
-from clinicalgpt.schemas.auth import Role, UserPrincipal
+from clinicalgpt.schemas.auth import Role
 from clinicalgpt.schemas.health import CapabilitiesResponse, LivenessResponse, ReadinessResponse
 from clinicalgpt.security.auth import get_current_principal
 
@@ -41,11 +41,10 @@ async def health_ready(
     return ReadinessResponse(status="ready", providers=provider_flags)
 
 
-@router.get("/info")
+@router.get("/info", dependencies=[Depends(get_current_principal)])
 async def health_info(
     settings: Settings = Depends(get_settings_dep),  # noqa: B008
     providers: ProviderRegistry = Depends(get_providers),  # noqa: B008
-    _principal: UserPrincipal = Depends(get_current_principal),  # noqa: B008
 ) -> dict[str, object]:
     """Loopback/authenticated runtime info (never includes secrets or tokens)."""
     return {
@@ -60,11 +59,14 @@ async def health_info(
     }
 
 
-@router.get("/capabilities", response_model=CapabilitiesResponse)
+@router.get(
+    "/capabilities",
+    response_model=CapabilitiesResponse,
+    dependencies=[Depends(get_current_principal)],
+)
 async def health_capabilities(
     settings: Settings = Depends(get_settings_dep),  # noqa: B008
     providers: ProviderRegistry = Depends(get_providers),  # noqa: B008
-    _principal: UserPrincipal = Depends(get_current_principal),  # noqa: B008
 ) -> CapabilitiesResponse:
     """Loopback/authenticated provider capability summary."""
     health_map = await providers.probe_health()

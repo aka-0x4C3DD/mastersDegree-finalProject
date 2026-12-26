@@ -126,158 +126,179 @@ def build_mock_registry(*, ready: bool = True) -> ProviderRegistry:
     )
 
 
+@dataclass(frozen=True)
+class _ResolvedProfileEntries:
+    """Validated model entries resolved from a single profile in models.toml."""
+
+    llm: ModelEntry
+    ocr: ModelEntry | None
+    vision: ModelEntry | None
+    embedding: ModelEntry | None
+    embedding_article: ModelEntry | None
+    reranker: ModelEntry | None
+    ner_entries: list[ModelEntry]
+
+
+def _resolve_profile_entries(settings: Settings, profile: ModelProfile) -> _ResolvedProfileEntries:
+    """Extract required and optional model entries for the active profile."""
+    models = profile.models
+    llm_entry = models.get("llm")
+    if llm_entry is None:
+        raise ValueError(f"Profile {settings.model_profile!r} is missing required 'llm' entry")
+    return _ResolvedProfileEntries(
+        llm=llm_entry,
+        ocr=models.get("ocr"),
+        vision=models.get("vision"),
+        embedding=models.get("embedding") or models.get("embedding_query"),
+        embedding_article=models.get("embedding_article"),
+        reranker=models.get("reranker"),
+        ner_entries=[
+            entry
+            for key, entry in models.items()
+            if key in {"ner_disease", "ner_pharma", "ner_general"}
+        ],
+    )
+
+
+def _build_remote_hf_registry(
+    settings: Settings,
+    entries: _ResolvedProfileEntries,
+    *,
+    hf_token: str | None,
+) -> ProviderRegistry:
+    """Build a non-PHI remote HF Router or HF Endpoint ProviderRegistry."""
+    is_endpoint = settings.execution_mode == ExecutionMode.HF_ENDPOINT
+    base_url = settings.hf_endpoint_url if is_endpoint else settings.hf_router_base_url
+    if not base_url:
+        raise ValueError("HF_ENDPOINT execution mode requires CLINICALGPT_HF_ENDPOINT_URL")
+    openai_client = build_openai_client(
+        base_url=base_url,
+        api_key=hf_token,
+        require_https=True,
+    )
+    hf_client = build_hf_inference_client(token=hf_token, provider="hf-inference")
+    mode_label = settings.execution_mode.value
+    return ProviderRegistry(
+        llm=HFRouterLLMProvider(
+            client=openai_client,
+            model_id=_select_model_id(entries.llm),
+            backend_mode=mode_label,
+            owns_client=False,
+        ),
+        ocr=(
+            LocalDocumentOCRProvider(entry=entries.ocr, hf_token=hf_token)
+            if entries.ocr is not None
+            else MockDocumentOCRProvider(ready=False)
+        ),
+        vision=(
+            HFRouterVisionProvider(
+                client=hf_client,
+                model_id=entries.vision.repo_id,
+                owns_client=False,
+            )
+            if entries.vision is not None
+            else None
+        ),
+        bioner=(
+            HFRouterBioNERProvider(
+                client=hf_client,
+                model_id=entries.ner_entries[0].repo_id,
+                owns_client=False,
+            )
+            if entries.ner_entries
+            else MockBioNERProvider(ready=False)
+        ),
+        embedding=(
+            HFRouterEmbeddingProvider(
+                client=openai_client,
+                model_id=_select_model_id(entries.embedding),
+                backend_mode=mode_label,
+                owns_client=False,
+            )
+            if entries.embedding is not None
+            else MockEmbeddingProvider(ready=False)
+        ),
+        reranker=(
+            HFRouterRerankerProvider(
+                client=hf_client,
+                model_id=entries.reranker.repo_id,
+                owns_client=False,
+            )
+            if entries.reranker is not None
+            else None
+        ),
+        phi_safe_local=False,
+        _extra_closers=[openai_client, hf_client],
+    )
+
+
+def _build_local_registry(
+    settings: Settings,
+    profile: ModelProfile,
+    entries: _ResolvedProfileEntries,
+    *,
+    hf_token: str | None,
+) -> ProviderRegistry:
+    """Build a local-first Mode B ProviderRegistry (LocalOpenAI or LocalTransformers)."""
+    closers: list[object] = []
+    if settings.execution_mode == ExecutionMode.LOCAL_OPENAI:
+        local_client = build_local_openai_client(
+            base_url=settings.local_openai_base_url,
+            api_key=_secret_str_or_none(settings.local_openai_api_key),
+        )
+        closers.append(local_client)
+        llm: LLMProvider = LocalOpenAILLMProvider(
+            client=local_client,
+            model_id=entries.llm.repo_id,
+            owns_client=False,
+        )
+    else:
+        llm = LocalTransformersLLMProvider(entry=entries.llm, hf_token=hf_token)
+
+    return ProviderRegistry(
+        llm=llm,
+        ocr=(
+            LocalDocumentOCRProvider(entry=entries.ocr, hf_token=hf_token)
+            if entries.ocr is not None
+            else MockDocumentOCRProvider(ready=False)
+        ),
+        vision=(
+            LocalMedicalVisionProvider(entry=entries.vision, hf_token=hf_token)
+            if entries.vision is not None
+            else None
+        ),
+        bioner=(
+            LocalBioNERProvider(entries=entries.ner_entries, hf_token=hf_token)
+            if entries.ner_entries
+            else MockBioNERProvider(ready=False)
+        ),
+        embedding=(
+            LocalEmbeddingProvider(
+                entry=entries.embedding,
+                article_entry=entries.embedding_article,
+                hf_token=hf_token,
+            )
+            if entries.embedding is not None
+            else MockEmbeddingProvider(ready=False)
+        ),
+        reranker=(
+            LocalRerankerProvider(entry=entries.reranker, hf_token=hf_token)
+            if entries.reranker is not None
+            else None
+        ),
+        phi_safe_local=profile.phi_safe_local,
+        _extra_closers=closers,
+    )
+
+
 def build_provider_registry(settings: Settings) -> ProviderRegistry:
     """Construct mode-driven lazy ProviderRegistry from validated Settings + models.toml."""
     if settings.execution_mode == ExecutionMode.MOCK:
         return build_mock_registry()
 
     profile = _load_profile(settings)
+    entries = _resolve_profile_entries(settings, profile)
     hf_token = _secret_str_or_none(settings.hf_token)
-    local_api_key = _secret_str_or_none(settings.local_openai_api_key)
-    models = profile.models
-
-    llm_entry = models.get("llm")
-    if llm_entry is None:
-        raise ValueError(f"Profile {settings.model_profile!r} is missing required 'llm' entry")
-
-    ocr_entry = models.get("ocr")
-    vision_entry = models.get("vision")
-    emb_entry = models.get("embedding") or models.get("embedding_query")
-    emb_article_entry = models.get("embedding_article")
-    reranker_entry = models.get("reranker")
-    ner_entries = [
-        entry
-        for key, entry in models.items()
-        if key in {"ner_disease", "ner_pharma", "ner_general"}
-    ]
-
-    closers: list[object] = []
-
     if settings.execution_mode in {ExecutionMode.HF_ROUTER, ExecutionMode.HF_ENDPOINT}:
-        is_endpoint = settings.execution_mode == ExecutionMode.HF_ENDPOINT
-        base_url = settings.hf_endpoint_url if is_endpoint else settings.hf_router_base_url
-        if not base_url:
-            raise ValueError("HF_ENDPOINT execution mode requires CLINICALGPT_HF_ENDPOINT_URL")
-        openai_client = build_openai_client(
-            base_url=base_url,
-            api_key=hf_token,
-            require_https=True,
-        )
-        hf_client = build_hf_inference_client(token=hf_token, provider="hf-inference")
-        closers.extend([openai_client, hf_client])
-
-        mode_label = settings.execution_mode.value
-        llm: LLMProvider = HFRouterLLMProvider(
-            client=openai_client,
-            model_id=_select_model_id(llm_entry),
-            backend_mode=mode_label,
-            owns_client=False,
-        )
-        ocr: DocumentOCRProvider = (
-            LocalDocumentOCRProvider(entry=ocr_entry, hf_token=hf_token)
-            if ocr_entry is not None
-            else MockDocumentOCRProvider(ready=False)
-        )
-        vision: MedicalVisionProvider | None = (
-            HFRouterVisionProvider(
-                client=hf_client,
-                model_id=vision_entry.repo_id,
-                owns_client=False,
-            )
-            if vision_entry is not None
-            else None
-        )
-        bioner: BioNERProvider = (
-            HFRouterBioNERProvider(
-                client=hf_client,
-                model_id=ner_entries[0].repo_id,
-                owns_client=False,
-            )
-            if ner_entries
-            else MockBioNERProvider(ready=False)
-        )
-        embedding: EmbeddingProvider = (
-            HFRouterEmbeddingProvider(
-                client=openai_client,
-                model_id=_select_model_id(emb_entry),
-                backend_mode=mode_label,
-                owns_client=False,
-            )
-            if emb_entry is not None
-            else MockEmbeddingProvider(ready=False)
-        )
-        reranker: RerankerProvider | None = (
-            HFRouterRerankerProvider(
-                client=hf_client,
-                model_id=reranker_entry.repo_id,
-                owns_client=False,
-            )
-            if reranker_entry is not None
-            else None
-        )
-        return ProviderRegistry(
-            llm=llm,
-            ocr=ocr,
-            vision=vision,
-            bioner=bioner,
-            embedding=embedding,
-            reranker=reranker,
-            phi_safe_local=False,
-            _extra_closers=closers,
-        )
-
-    # Local modes: Mode B default (LOCAL_OPENAI) or LOCAL_TRANSFORMERS
-    if settings.execution_mode == ExecutionMode.LOCAL_OPENAI:
-        local_client = build_local_openai_client(
-            base_url=settings.local_openai_base_url,
-            api_key=local_api_key,
-        )
-        closers.append(local_client)
-        llm = LocalOpenAILLMProvider(
-            client=local_client,
-            model_id=llm_entry.repo_id,
-            owns_client=False,
-        )
-    else:
-        llm = LocalTransformersLLMProvider(entry=llm_entry, hf_token=hf_token)
-
-    ocr = (
-        LocalDocumentOCRProvider(entry=ocr_entry, hf_token=hf_token)
-        if ocr_entry is not None
-        else MockDocumentOCRProvider(ready=False)
-    )
-    vision = (
-        LocalMedicalVisionProvider(entry=vision_entry, hf_token=hf_token)
-        if vision_entry is not None
-        else None
-    )
-    bioner = (
-        LocalBioNERProvider(entries=ner_entries, hf_token=hf_token)
-        if ner_entries
-        else MockBioNERProvider(ready=False)
-    )
-    embedding = (
-        LocalEmbeddingProvider(
-            entry=emb_entry,
-            article_entry=emb_article_entry,
-            hf_token=hf_token,
-        )
-        if emb_entry is not None
-        else MockEmbeddingProvider(ready=False)
-    )
-    reranker = (
-        LocalRerankerProvider(entry=reranker_entry, hf_token=hf_token)
-        if reranker_entry is not None
-        else None
-    )
-
-    return ProviderRegistry(
-        llm=llm,
-        ocr=ocr,
-        vision=vision,
-        bioner=bioner,
-        embedding=embedding,
-        reranker=reranker,
-        phi_safe_local=profile.phi_safe_local,
-        _extra_closers=closers,
-    )
+        return _build_remote_hf_registry(settings, entries, hf_token=hf_token)
+    return _build_local_registry(settings, profile, entries, hf_token=hf_token)

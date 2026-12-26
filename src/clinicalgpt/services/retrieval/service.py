@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from clinicalgpt.providers.base import EmbeddingProvider, RerankerProvider
 from clinicalgpt.schemas.retrieval import RetrievalQuery, RetrievedPassage
@@ -16,35 +17,55 @@ from clinicalgpt.services.retrieval.vector_store.base import VectorRecord, Vecto
 logger = get_logger("services.retrieval")
 
 
-def deduplicate_passages(passages: Sequence[RetrievedPassage]) -> list[RetrievedPassage]:
-    """Deduplicate passages by PMID, DOI, URL, or normalized title+content fingerprint."""
-    seen_pmid: set[str] = set()
-    seen_doi: set[str] = set()
-    seen_url: set[str] = set()
-    seen_id: set[str] = set()
-    result: list[RetrievedPassage] = []
+@dataclass
+class _SeenPassageKeys:
+    """Tracks normalized identifiers of already-accepted passages for deduplication."""
 
-    for passage in passages:
+    pmids: set[str] = field(default_factory=set)
+    dois: set[str] = field(default_factory=set)
+    urls: set[str] = field(default_factory=set)
+    ids: set[str] = field(default_factory=set)
+
+    @staticmethod
+    def _extract_keys(passage: RetrievedPassage) -> tuple[str | None, str | None, str | None, str]:
+        """Extract normalized (pmid, doi, url, id) lookup keys for a passage."""
         pmid_key = passage.pmid.lower() if passage.pmid else None
         doi_key = passage.doi.lower().strip() if passage.doi else None
         url_key = str(passage.url).lower().rstrip("/") if passage.url is not None else None
-        id_key = passage.id.lower()
+        return pmid_key, doi_key, url_key, passage.id.lower()
 
-        if (
-            (pmid_key and pmid_key in seen_pmid)
-            or (doi_key and doi_key in seen_doi)
-            or (url_key and url_key in seen_url)
-            or id_key in seen_id
+    def is_seen(self, passage: RetrievedPassage) -> bool:
+        """Return True if any non-empty identifier of passage was already recorded."""
+        pmid_key, doi_key, url_key, id_key = self._extract_keys(passage)
+        checks = (
+            (pmid_key, self.pmids),
+            (doi_key, self.dois),
+            (url_key, self.urls),
+            (id_key, self.ids),
+        )
+        return any(bool(key) and key in seen_set for key, seen_set in checks)
+
+    def add(self, passage: RetrievedPassage) -> None:
+        """Record all non-empty identifiers of passage into the seen sets."""
+        pmid_key, doi_key, url_key, id_key = self._extract_keys(passage)
+        for key, seen_set in (
+            (pmid_key, self.pmids),
+            (doi_key, self.dois),
+            (url_key, self.urls),
+            (id_key, self.ids),
         ):
-            continue
+            if key:
+                seen_set.add(key)
 
-        seen_id.add(id_key)
-        if pmid_key:
-            seen_pmid.add(pmid_key)
-        if doi_key:
-            seen_doi.add(doi_key)
-        if url_key:
-            seen_url.add(url_key)
+
+def deduplicate_passages(passages: Sequence[RetrievedPassage]) -> list[RetrievedPassage]:
+    """Deduplicate passages by PMID, DOI, URL, or normalized title+content fingerprint."""
+    seen = _SeenPassageKeys()
+    result: list[RetrievedPassage] = []
+    for passage in passages:
+        if seen.is_seen(passage):
+            continue
+        seen.add(passage)
         result.append(passage)
     return result
 
@@ -99,6 +120,46 @@ class RetrievalService:
             )
             return []
 
+    async def _search_vector_store(self, query: RetrievalQuery) -> list[RetrievedPassage]:
+        """Query the local vector store when both store and embedding provider exist."""
+        if self._vector_store is None or self._embedding is None:
+            return []
+        try:
+            query_text = " ".join(query.keywords)
+            query_vecs = await self._embedding.embed([query_text], is_query=True)
+            if not query_vecs:
+                return []
+            return await self._vector_store.search(query_vecs[0], limit=query.max_results)
+        except Exception as exc:
+            logger.warning(
+                "vector_search_failed",
+                extra={"error_type": type(exc).__name__},
+            )
+            return []
+
+    async def _rerank_passages(
+        self,
+        query: RetrievalQuery,
+        passages: list[RetrievedPassage],
+    ) -> list[RetrievedPassage]:
+        """Rerank deduplicated passages when a reranker exists, falling back on error."""
+        if self._reranker is not None:
+            try:
+                query_text = " ".join(query.keywords)
+                docs = [f"{p.title}\n{p.content[:1500]}" for p in passages]
+                ranked = await self._reranker.rerank(query_text, docs, top_k=query.max_results)
+                return [
+                    passages[idx].model_copy(update={"score": round(score, 6)})
+                    for idx, score in ranked
+                    if 0 <= idx < len(passages)
+                ]
+            except Exception as exc:
+                logger.warning(
+                    "reranker_fallback",
+                    extra={"error_type": type(exc).__name__},
+                )
+        return passages[: query.max_results]
+
     async def retrieve(self, query: RetrievalQuery) -> list[RetrievedPassage]:
         """Run hybrid retrieval across enabled official connectors and local vector store."""
         collected: list[RetrievedPassage] = []
@@ -108,43 +169,11 @@ class RetrievalService:
             if src in self._connectors
         ]
         if tasks:
-            batches = await asyncio.gather(*tasks)
-            for batch in batches:
+            for batch in await asyncio.gather(*tasks):
                 collected.extend(batch)
 
-        if self._vector_store is not None and self._embedding is not None:
-            try:
-                query_text = " ".join(query.keywords)
-                query_vecs = await self._embedding.embed([query_text], is_query=True)
-                if query_vecs:
-                    local_hits = await self._vector_store.search(
-                        query_vecs[0], limit=query.max_results
-                    )
-                    collected.extend(local_hits)
-            except Exception as exc:
-                logger.warning(
-                    "vector_search_failed",
-                    extra={"error_type": type(exc).__name__},
-                )
-
+        collected.extend(await self._search_vector_store(query))
         deduped = deduplicate_passages(collected)
         if not deduped:
             return []
-
-        if self._reranker is not None:
-            try:
-                query_text = " ".join(query.keywords)
-                docs = [f"{p.title}\n{p.content[:1500]}" for p in deduped]
-                ranked = await self._reranker.rerank(query_text, docs, top_k=query.max_results)
-                return [
-                    deduped[idx].model_copy(update={"score": round(score, 6)})
-                    for idx, score in ranked
-                    if 0 <= idx < len(deduped)
-                ]
-            except Exception as exc:
-                logger.warning(
-                    "reranker_fallback",
-                    extra={"error_type": type(exc).__name__},
-                )
-
-        return deduped[: query.max_results]
+        return await self._rerank_passages(query, deduped)

@@ -24,6 +24,13 @@
     ];
 
     const SKIP_HIGHLIGHT_TAGS = new Set(['MARK', 'CODE', 'PRE', 'A', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT']);
+    const ALLOWED_HISTORY_ROLES = new Set(['user', 'assistant', 'system']);
+    const STREAM_TOKEN_FIELDS = ['text', 'delta', 'token'];
+    const MESSAGE_SHELL_META = {
+        user: { icon: 'fas fa-user', sender: 'You' },
+        ai: { icon: 'fas fa-robot', sender: 'ClinicalGPT' },
+        system: { icon: 'fas fa-info-circle', sender: 'System' },
+    };
 
     // Strictly ephemeral in-memory state (wiped on logout or 401).
     let markedParser = null;
@@ -326,24 +333,22 @@
         }
     }
 
+    function hasHttpOrRelativeScheme(trimmed) {
+        if (trimmed.startsWith('//')) {
+            return false;
+        }
+        const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+        return !hasScheme || /^https?:\/\//i.test(trimmed);
+    }
+
     function safeUrl(rawUrl) {
-        if (typeof rawUrl !== 'string') {
-            return null;
-        }
-        const trimmed = rawUrl.trim();
-        if (!trimmed) {
-            return null;
-        }
-        // Explicitly reject non-http(s) schemes and protocol-relative URLs.
-        if (trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+        const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+        if (!trimmed || !hasHttpOrRelativeScheme(trimmed)) {
             return null;
         }
         try {
             const parsed = new URL(trimmed, window.location.origin);
-            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-                return parsed.href;
-            }
-            return null;
+            return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
         } catch (_err) {
             return null;
         }
@@ -390,7 +395,7 @@
             return;
         }
         const parsedHtml = parser.parse(text);
-        const cleanHtml = window.DOMPurify.sanitize(parsedHtml, {
+        const cleanFragment = window.DOMPurify.sanitize(parsedHtml, {
             USE_PROFILES: { html: true },
             ALLOWED_URI_REGEXP: /^https?:\/\//i,
             FORBID_TAGS: [
@@ -399,8 +404,9 @@
                 'link', 'meta', 'base',
             ],
             FORBID_ATTR: ['style', 'srcset', 'formaction', 'xlink:href'],
+            RETURN_DOM_FRAGMENT: true,
         });
-        container.innerHTML = cleanHtml;
+        container.replaceChildren(cleanFragment);
         sanitizeRenderedLinks(container);
     }
 
@@ -419,52 +425,64 @@
         return 'medical-term';
     }
 
-    function highlightTermsWithTreeWalker(container, entities) {
-        if (!container || !Array.isArray(entities) || entities.length === 0) {
-            return;
+    function extractEntityEntry(entity, minLength, maxLength) {
+        if (!entity || typeof entity.text !== 'string') {
+            return null;
         }
+        const clean = entity.text.trim();
+        if (clean.length < minLength || clean.length > maxLength) {
+            return null;
+        }
+        return {
+            text: clean,
+            displayText: entity.text,
+            label: entity.label ? String(entity.label) : '',
+        };
+    }
 
-        // Deduplicate, sanitize length, and sort longest-first so longer phrases match before substrings.
-        const termMap = new Map();
+    function collectUniqueEntities(entities, minLength, maxLength, maxCount) {
+        const unique = new Map();
         for (const entity of entities) {
-            if (!entity || typeof entity.text !== 'string') {
+            const entry = extractEntityEntry(entity, minLength, maxLength);
+            if (!entry) {
                 continue;
             }
-            const clean = entity.text.trim();
-            if (clean.length < 2 || clean.length > 80) {
-                continue;
+            const key = entry.text.toLowerCase();
+            if (!unique.has(key)) {
+                unique.set(key, entry);
             }
-            const key = clean.toLowerCase();
-            if (!termMap.has(key)) {
-                termMap.set(key, {
-                    text: clean,
-                    label: String(entity.label || 'medical'),
-                });
-            }
-            if (termMap.size >= MAX_HIGHLIGHT_TERMS) {
+            if (unique.size >= maxCount) {
                 break;
             }
         }
-        if (termMap.size === 0) {
-            return;
+        return unique;
+    }
+
+    function normalizeHighlightEntities(entities) {
+        // Deduplicate, sanitize length, and collect up to MAX_HIGHLIGHT_TERMS.
+        return collectUniqueEntities(entities, 2, 80, MAX_HIGHLIGHT_TERMS);
+    }
+
+    function hasSkippedHighlightAncestor(node, container) {
+        let parent = node.parentNode;
+        while (parent && parent !== container) {
+            if (parent.nodeType === Node.ELEMENT_NODE && SKIP_HIGHLIGHT_TAGS.has(parent.tagName)) {
+                return true;
+            }
+            parent = parent.parentNode;
         }
+        return false;
+    }
 
-        const ordered = Array.from(termMap.values()).sort((a, b) => b.text.length - a.text.length);
-        const pattern = new RegExp('\\b(' + ordered.map((t) => escapeRegExp(t.text)).join('|') + ')\\b', 'gi');
-
+    function collectEligibleTextNodes(container) {
         const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
             acceptNode(node) {
                 if (!node.nodeValue || !node.nodeValue.trim()) {
                     return NodeFilter.FILTER_REJECT;
                 }
-                let parent = node.parentNode;
-                while (parent && parent !== container) {
-                    if (parent.nodeType === Node.ELEMENT_NODE && SKIP_HIGHLIGHT_TAGS.has(parent.tagName)) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-                    parent = parent.parentNode;
-                }
-                return NodeFilter.FILTER_ACCEPT;
+                return hasSkippedHighlightAncestor(node, container)
+                    ? NodeFilter.FILTER_REJECT
+                    : NodeFilter.FILTER_ACCEPT;
             },
         });
 
@@ -474,45 +492,65 @@
             textNodes.push(current);
             current = walker.nextNode();
         }
+        return textNodes;
+    }
 
-        for (const textNode of textNodes) {
-            const raw = textNode.nodeValue;
-            pattern.lastIndex = 0;
-            let match = pattern.exec(raw);
-            if (!match) {
-                continue;
-            }
+    function createHighlightMark(matchedText, termMap) {
+        const info = termMap.get(matchedText.toLowerCase());
+        const label = info && info.label ? info.label : 'medical';
+        const mark = document.createElement('mark');
+        mark.className = termClassForLabel(label);
+        mark.textContent = matchedText;
+        mark.title = label;
+        return mark;
+    }
 
-            const fragment = document.createDocumentFragment();
-            let lastIndex = 0;
+    function replaceTextNodeWithHighlights(textNode, pattern, termMap) {
+        const raw = textNode.nodeValue;
+        pattern.lastIndex = 0;
+        let match = pattern.exec(raw);
+        if (!match || !textNode.parentNode) {
+            return;
+        }
 
-            while (match) {
-                const start = match.index;
-                const matchedText = match[0];
-                if (start > lastIndex) {
-                    fragment.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
-                }
-                const info = termMap.get(matchedText.toLowerCase());
-                const mark = document.createElement('mark');
-                mark.className = termClassForLabel(info ? info.label : 'medical');
-                mark.textContent = matchedText;
-                if (info && info.label) {
-                    mark.title = info.label;
-                }
-                fragment.appendChild(mark);
-                lastIndex = start + matchedText.length;
-                if (matchedText.length === 0) {
-                    pattern.lastIndex += 1;
-                }
-                match = pattern.exec(raw);
-            }
+        const fragment = document.createDocumentFragment();
+        let lastIndex = 0;
 
-            if (lastIndex < raw.length) {
-                fragment.appendChild(document.createTextNode(raw.slice(lastIndex)));
+        while (match) {
+            const start = match.index;
+            const matchedText = match[0];
+            if (start > lastIndex) {
+                fragment.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
             }
-            if (textNode.parentNode) {
-                textNode.parentNode.replaceChild(fragment, textNode);
+            fragment.appendChild(createHighlightMark(matchedText, termMap));
+            lastIndex = start + matchedText.length;
+            if (matchedText.length === 0) {
+                pattern.lastIndex += 1;
             }
+            match = pattern.exec(raw);
+        }
+
+        if (lastIndex < raw.length) {
+            fragment.appendChild(document.createTextNode(raw.slice(lastIndex)));
+        }
+        textNode.parentNode.replaceChild(fragment, textNode);
+    }
+
+    function highlightTermsWithTreeWalker(container, entities) {
+        if (!container || !Array.isArray(entities) || entities.length === 0) {
+            return;
+        }
+
+        const termMap = normalizeHighlightEntities(entities);
+        if (termMap.size === 0) {
+            return;
+        }
+
+        // Sort longest-first so longer phrases match before substrings.
+        const ordered = Array.from(termMap.values()).sort((a, b) => b.text.length - a.text.length);
+        const pattern = new RegExp('\\b(' + ordered.map((t) => escapeRegExp(t.text)).join('|') + ')\\b', 'gi');
+        for (const textNode of collectEligibleTextNodes(container)) {
+            replaceTextNodeWithHighlights(textNode, pattern, termMap);
         }
     }
 
@@ -556,19 +594,14 @@
         const header = document.createElement('div');
         header.className = 'message-header';
 
+        const shellMeta = MESSAGE_SHELL_META[type] || MESSAGE_SHELL_META.system;
         const iconWrap = document.createElement('div');
         iconWrap.className = 'message-icon';
-        if (type === 'user') {
-            iconWrap.appendChild(createIcon('fas fa-user'));
-        } else if (type === 'ai') {
-            iconWrap.appendChild(createIcon('fas fa-robot'));
-        } else {
-            iconWrap.appendChild(createIcon('fas fa-info-circle'));
-        }
+        iconWrap.appendChild(createIcon(shellMeta.icon));
 
         const sender = document.createElement('div');
         sender.className = 'message-sender';
-        sender.textContent = type === 'user' ? 'You' : type === 'ai' ? 'ClinicalGPT' : 'System';
+        sender.textContent = shellMeta.sender;
 
         const ts = document.createElement('div');
         ts.className = 'message-timestamp';
@@ -705,6 +738,70 @@
         }
     }
 
+    function createCitationMetaElement(cite) {
+        const meta = document.createElement('div');
+        meta.className = 'citation-meta';
+        if (cite.source_type) {
+            const src = document.createElement('span');
+            src.textContent = String(cite.source_type);
+            meta.appendChild(src);
+        }
+        if (cite.pmid) {
+            const pmid = document.createElement('span');
+            pmid.textContent = 'PMID: ' + String(cite.pmid);
+            meta.appendChild(pmid);
+        }
+        if (cite.doi) {
+            const doi = document.createElement('span');
+            doi.textContent = 'DOI: ' + String(cite.doi);
+            meta.appendChild(doi);
+        }
+        const badge = document.createElement('span');
+        badge.className = cite.verified ? 'citation-badge-verified' : 'citation-badge-unverified';
+        badge.textContent = cite.verified ? 'Verified' : 'Unverified';
+        meta.appendChild(badge);
+        return meta;
+    }
+
+    function createCitationListItem(cite) {
+        const li = document.createElement('li');
+        li.className = 'citation-item';
+
+        const validatedUrl = safeUrl(cite.url);
+        const titleText = String(cite.title || cite.id || 'Medical Source');
+        if (validatedUrl) {
+            const link = document.createElement('a');
+            link.className = 'citation-link';
+            link.href = validatedUrl;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = titleText;
+            li.appendChild(link);
+        } else {
+            const span = document.createElement('span');
+            span.className = 'fw-semibold';
+            span.textContent = titleText;
+            li.appendChild(span);
+        }
+
+        li.appendChild(createCitationMetaElement(cite));
+
+        if (cite.excerpt) {
+            const excerpt = document.createElement('div');
+            excerpt.className = 'citation-excerpt';
+            excerpt.textContent = String(cite.excerpt);
+            li.appendChild(excerpt);
+        }
+        return li;
+    }
+
+    function createUnverifiedCitationNotice(unverified) {
+        const warn = document.createElement('div');
+        warn.className = 'small text-danger mt-2';
+        warn.textContent = 'Unverified citation references flagged: ' + unverified.map(String).join(', ');
+        return warn;
+    }
+
     function renderCitationsInto(body, citations, unverifiedIds) {
         const list = Array.isArray(citations) ? citations : [];
         const unverified = Array.isArray(unverifiedIds) ? unverifiedIds : [];
@@ -724,76 +821,16 @@
         if (list.length > 0) {
             const ul = document.createElement('ul');
             ul.className = 'citation-list';
-
             list.forEach((cite) => {
-                if (!cite || typeof cite !== 'object') {
-                    return;
+                if (cite && typeof cite === 'object') {
+                    ul.appendChild(createCitationListItem(cite));
                 }
-                const li = document.createElement('li');
-                li.className = 'citation-item';
-
-                const validatedUrl = safeUrl(cite.url);
-                const titleText = String(cite.title || cite.id || 'Medical Source');
-                if (validatedUrl) {
-                    const link = document.createElement('a');
-                    link.className = 'citation-link';
-                    link.href = validatedUrl;
-                    link.target = '_blank';
-                    link.rel = 'noopener noreferrer';
-                    link.textContent = titleText;
-                    li.appendChild(link);
-                } else {
-                    const span = document.createElement('span');
-                    span.className = 'fw-semibold';
-                    span.textContent = titleText;
-                    li.appendChild(span);
-                }
-
-                const meta = document.createElement('div');
-                meta.className = 'citation-meta';
-                if (cite.source_type) {
-                    const src = document.createElement('span');
-                    src.textContent = String(cite.source_type);
-                    meta.appendChild(src);
-                }
-                if (cite.pmid) {
-                    const pmid = document.createElement('span');
-                    pmid.textContent = 'PMID: ' + String(cite.pmid);
-                    meta.appendChild(pmid);
-                }
-                if (cite.doi) {
-                    const doi = document.createElement('span');
-                    doi.textContent = 'DOI: ' + String(cite.doi);
-                    meta.appendChild(doi);
-                }
-                const badge = document.createElement('span');
-                if (cite.verified) {
-                    badge.className = 'citation-badge-verified';
-                    badge.textContent = 'Verified';
-                } else {
-                    badge.className = 'citation-badge-unverified';
-                    badge.textContent = 'Unverified';
-                }
-                meta.appendChild(badge);
-                li.appendChild(meta);
-
-                if (cite.excerpt) {
-                    const excerpt = document.createElement('div');
-                    excerpt.className = 'citation-excerpt';
-                    excerpt.textContent = String(cite.excerpt);
-                    li.appendChild(excerpt);
-                }
-
-                ul.appendChild(li);
             });
             wrap.appendChild(ul);
         }
 
         if (unverified.length > 0) {
-            const warn = document.createElement('div');
-            warn.className = 'small text-danger mt-2';
-            warn.textContent = 'Unverified citation references flagged: ' + unverified.map(String).join(', ');
-            wrap.appendChild(warn);
+            wrap.appendChild(createUnverifiedCitationNotice(unverified));
         }
 
         body.appendChild(wrap);
@@ -829,23 +866,7 @@
         if (!Array.isArray(entities) || entities.length === 0) {
             return;
         }
-        const unique = new Map();
-        for (const entity of entities) {
-            if (!entity || typeof entity.text !== 'string') {
-                continue;
-            }
-            const clean = entity.text.trim();
-            if (!clean) {
-                continue;
-            }
-            const key = clean.toLowerCase();
-            if (!unique.has(key)) {
-                unique.set(key, entity);
-            }
-            if (unique.size >= 15) {
-                break;
-            }
-        }
+        const unique = collectUniqueEntities(entities, 1, Infinity, 15);
         if (unique.size === 0) {
             return;
         }
@@ -858,7 +879,7 @@
         unique.forEach((entity) => {
             const chip = document.createElement('span');
             chip.className = 'term-chip';
-            chip.textContent = String(entity.text) + (entity.label ? ' (' + String(entity.label) + ')' : '');
+            chip.textContent = entity.displayText + (entity.label ? ' (' + entity.label + ')' : '');
             row.appendChild(chip);
         });
         body.appendChild(row);
@@ -931,10 +952,17 @@
         setStreamingUi(false);
     }
 
+    function isSendableHistoryMessage(msg) {
+        if (!msg || typeof msg.content !== 'string' || msg.content.length === 0) {
+            return false;
+        }
+        return ALLOWED_HISTORY_ROLES.has(msg.role);
+    }
+
     function buildHistoryPayload() {
         return state.messages
             .slice(-MAX_HISTORY_SENT)
-            .filter((msg) => msg && (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'system') && typeof msg.content === 'string' && msg.content.length > 0)
+            .filter(isSendableHistoryMessage)
             .map((msg) => ({
                 role: msg.role,
                 content: msg.content.slice(0, 32000),
@@ -956,6 +984,68 @@
         return 'Request failed (HTTP ' + response.status + ')';
     }
 
+    function parseSseEventBlock(block) {
+        if (!block.trim()) {
+            return null;
+        }
+        let eventName = 'message';
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith(':')) {
+                continue;
+            }
+            if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+            }
+        }
+        if (dataLines.length === 0) {
+            return null;
+        }
+        try {
+            return { eventName, payload: JSON.parse(dataLines.join('\n')) };
+        } catch (_err) {
+            return null;
+        }
+    }
+
+    async function processSseChunks(reader, handlers) {
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) {
+                break;
+            }
+            buffer += decoder.decode(chunk.value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() || '';
+            for (const block of blocks) {
+                const parsed = parseSseEventBlock(block);
+                if (parsed) {
+                    handlers.onEvent(parsed.eventName, parsed.payload);
+                }
+            }
+        }
+    }
+
+    async function releaseSseReader(reader) {
+        if (!reader) {
+            return;
+        }
+        try {
+            await reader.cancel();
+        } catch (_err) {
+            // Reader already closed or aborted
+        }
+        try {
+            reader.releaseLock();
+        } catch (_err) {
+            // Ignore release failure
+        }
+    }
+
     async function parseSseStream(response, handlers) {
         if (!response.body || typeof response.body.getReader !== 'function') {
             throw new Error('Streaming is not supported by this browser response.');
@@ -963,79 +1053,128 @@
         let reader = null;
         try {
             reader = response.body.getReader();
-            const decoder = new TextDecoder('utf-8');
-            let buffer = '';
-
-            while (true) {
-                const chunk = await reader.read();
-                if (chunk.done) {
-                    break;
-                }
-                buffer += decoder.decode(chunk.value, { stream: true });
-                const blocks = buffer.split(/\r?\n\r?\n/);
-                buffer = blocks.pop() || '';
-
-                for (const block of blocks) {
-                    if (!block.trim()) {
-                        continue;
-                    }
-                    let eventName = 'message';
-                    const dataLines = [];
-                    for (const line of block.split(/\r?\n/)) {
-                        if (line.startsWith(':')) {
-                            continue;
-                        }
-                        if (line.startsWith('event:')) {
-                            eventName = line.slice(6).trim();
-                        } else if (line.startsWith('data:')) {
-                            dataLines.push(line.slice(5).trimStart());
-                        }
-                    }
-                    if (dataLines.length === 0) {
-                        continue;
-                    }
-                    let payload;
-                    try {
-                        payload = JSON.parse(dataLines.join('\n'));
-                    } catch (_err) {
-                        continue;
-                    }
-                    handlers.onEvent(eventName, payload);
-                }
-            }
+            await processSseChunks(reader, handlers);
         } finally {
-            if (reader) {
-                try {
-                    await reader.cancel();
-                } catch (_err) {
-                    // Reader already closed or aborted
-                }
-                try {
-                    reader.releaseLock();
-                } catch (_err) {
-                    // Ignore release failure
-                }
-            }
+            await releaseSseReader(reader);
         }
     }
 
-    async function handleSendMessage() {
-        if (state.activeAbortController) {
-            return;
+    function extractStreamToken(data) {
+        for (const field of STREAM_TOKEN_FIELDS) {
+            if (typeof data[field] === 'string') {
+                return data[field];
+            }
         }
-        const query = els.userInput.value.trim();
-        if (!query) {
-            return;
-        }
+        return '';
+    }
 
-        const historyBeforeTurn = buildHistoryPayload();
+    function applyMetaEvent(turn, ui, data) {
+        turn.meta = Object.assign({}, turn.meta, data);
+        if (data.conversation_id) {
+            state.currentConversationId = String(data.conversation_id);
+        }
+        if (typeof data.persisted === 'boolean') {
+            state.currentConversationPersisted = data.persisted;
+        }
+        if (Array.isArray(data.capability_warnings)) {
+            turn.capabilityWarnings = data.capability_warnings;
+        }
+        ui.metaLine.classList.remove('d-none');
+        renderMetaLine(ui.metaLine, turn.meta);
+    }
+
+    function applyDeltaEvent(turn, ui, data) {
+        const piece = extractStreamToken(data);
+        if (!piece) {
+            return;
+        }
+        ui.typingEl.remove();
+        turn.answerText += piece;
+        renderSafeMarkdown(ui.markdownEl, turn.answerText);
+        scrollToBottom();
+    }
+
+    function applyCitationsEvent(turn, _ui, data) {
+        if (Array.isArray(data.citations)) {
+            turn.citations = data.citations;
+        }
+        if (Array.isArray(data.unverified_citation_ids)) {
+            turn.unverifiedCitationIds = data.unverified_citation_ids;
+        }
+    }
+
+    function applySafetyEvent(turn, _ui, data) {
+        turn.safety = data.safety && typeof data.safety === 'object' ? data.safety : data;
+    }
+
+    function applyDoneEvent(turn, _ui, data) {
+        if (typeof data.answer === 'string' && !turn.answerText) {
+            turn.answerText = data.answer;
+        }
+        if (Array.isArray(data.medical_terms)) {
+            turn.medicalTerms = data.medical_terms;
+        }
+        if (Array.isArray(data.capability_warnings)) {
+            turn.capabilityWarnings = data.capability_warnings;
+        }
+        if (typeof data.persisted === 'boolean') {
+            turn.meta.persisted = data.persisted;
+            state.currentConversationPersisted = data.persisted;
+        }
+        if (typeof data.latency_ms === 'number') {
+            turn.meta.latency_ms = data.latency_ms;
+        }
+        if (data.conversation_id) {
+            state.currentConversationId = String(data.conversation_id);
+        }
+    }
+
+    function applyErrorEvent(turn, _ui, data) {
+        turn.streamError = typeof data.message === 'string' ? data.message : 'An error occurred during generation.';
+    }
+
+    const SSE_EVENT_APPLIERS = new Map([
+        ['meta', applyMetaEvent],
+        ['delta', applyDeltaEvent],
+        ['citations', applyCitationsEvent],
+        ['safety', applySafetyEvent],
+        ['done', applyDoneEvent],
+        ['error', applyErrorEvent],
+    ]);
+
+    function createChatSseHandlers(turn, ui) {
+        return {
+            onEvent(eventName, data) {
+                if (!data || typeof data !== 'object') {
+                    return;
+                }
+                const applyEvent = SSE_EVENT_APPLIERS.get(eventName);
+                if (applyEvent) {
+                    applyEvent(turn, ui, data);
+                }
+            },
+        };
+    }
+
+    function buildChatRequestPayload(query, historyBeforeTurn) {
+        return {
+            query,
+            conversation_id: state.currentConversationId,
+            history: historyBeforeTurn,
+            search_web: Boolean(els.webSearchCheck.checked),
+            persist: shouldPersistCurrentTurn(),
+            stream: true,
+            document_context: state.documentContext,
+            document_is_ocr: Boolean(state.documentIsOcr),
+        };
+    }
+
+    function prepareChatTurnUI(query) {
         appendUserMessage(query, new Date());
         state.messages.push({ role: 'user', content: query, created_at: new Date().toISOString() });
-
         els.userInput.value = '';
         resizeTextarea(els.userInput);
 
-        // Prepare live assistant message container
         const { container: aiContainer, body: aiBody } = createMessageShell('ai', new Date());
         const metaLine = document.createElement('div');
         metaLine.className = 'model-meta-line d-none';
@@ -1052,28 +1191,123 @@
         state.activeAbortController = controller;
         setStreamingUi(true);
         setStatus('Generating response...', false);
+        return { aiContainer, aiBody, metaLine, markdownEl, typingEl, controller };
+    }
 
-        const requestBody = {
-            query,
-            conversation_id: state.currentConversationId,
-            history: historyBeforeTurn,
-            search_web: Boolean(els.webSearchCheck.checked),
-            persist: shouldPersistCurrentTurn(),
-            stream: true,
-            document_context: state.documentContext,
-            document_is_ocr: Boolean(state.documentIsOcr),
+    function createInitialTurnState() {
+        return {
+            answerText: '',
+            meta: {},
+            citations: [],
+            unverifiedCitationIds: [],
+            medicalTerms: [],
+            capabilityWarnings: [],
+            safety: null,
+            streamError: null,
+            aborted: false,
         };
+    }
 
-        let answerText = '';
-        let meta = {};
-        let citations = [];
-        let unverifiedCitationIds = [];
-        let medicalTerms = [];
-        let capabilityWarnings = [];
-        let safety = null;
-        let streamError = null;
-        let aborted = false;
+    function applyJsonChatResponse(turn, ui, data) {
+        ui.typingEl.remove();
+        turn.answerText = typeof data.answer === 'string' ? data.answer : '';
+        turn.meta = {
+            model_id: data.model_id,
+            backend_mode: data.backend_mode,
+            latency_ms: data.latency_ms,
+            persisted: Boolean(data.persisted),
+        };
+        if (data.conversation_id) {
+            state.currentConversationId = String(data.conversation_id);
+        }
+        state.currentConversationPersisted = Boolean(data.persisted);
+        turn.citations = Array.isArray(data.citations) ? data.citations : [];
+        turn.unverifiedCitationIds = Array.isArray(data.unverified_citation_ids) ? data.unverified_citation_ids : [];
+        turn.medicalTerms = Array.isArray(data.medical_terms) ? data.medical_terms : [];
+        turn.capabilityWarnings = Array.isArray(data.capability_warnings) ? data.capability_warnings : [];
+        turn.safety = data.safety || null;
+    }
 
+    function renderTurnStreamError(aiBody, streamError, hasAnswerText) {
+        const box = document.createElement('div');
+        box.className = hasAnswerText ? 'error-message mt-2' : 'error-message';
+        box.textContent = streamError;
+        aiBody.appendChild(box);
+        setStatus('Error occurred', true);
+        scrollToBottom();
+    }
+
+    async function finalizeTurnMedicalTerms(turn, ui) {
+        if (turn.medicalTerms.length > 0) {
+            highlightTermsWithTreeWalker(ui.markdownEl, turn.medicalTerms);
+            renderTermsSummary(ui.aiBody, turn.medicalTerms);
+            return;
+        }
+        if (!turn.answerText || turn.aborted || turn.capabilityWarnings.length > 0) {
+            return;
+        }
+        if (turn.safety && turn.safety.is_emergency_red_flag) {
+            return;
+        }
+        const detected = await fetchAndHighlightTerms(ui.markdownEl, turn.answerText);
+        if (detected.length > 0) {
+            renderTermsSummary(ui.aiBody, detected);
+        }
+    }
+
+    async function finalizeChatTurnUI(turn, ui) {
+        if (turn.streamError) {
+            renderTurnStreamError(ui.aiBody, turn.streamError, Boolean(turn.answerText));
+            return;
+        }
+        if (Object.keys(turn.meta).length > 0) {
+            ui.metaLine.classList.remove('d-none');
+            renderMetaLine(ui.metaLine, turn.meta);
+        }
+
+        renderSafeMarkdown(ui.markdownEl, turn.answerText);
+        if (turn.aborted) {
+            const stopped = document.createElement('div');
+            stopped.className = 'streaming-note';
+            stopped.textContent = 'Generation stopped by user.';
+            ui.aiBody.appendChild(stopped);
+        }
+
+        renderSafetyInto(ui.aiBody, turn.safety);
+        renderCitationsInto(ui.aiBody, turn.citations, turn.unverifiedCitationIds);
+        await finalizeTurnMedicalTerms(turn, ui);
+        renderCapabilityWarningsInto(ui.aiBody, turn.capabilityWarnings);
+
+        if (turn.answerText) {
+            state.messages.push({ role: 'assistant', content: turn.answerText, created_at: new Date().toISOString() });
+        }
+        if (turn.meta.persisted && canPersist()) {
+            await loadConversations();
+        }
+
+        setStatus(turn.aborted ? 'Stopped' : 'Ready', false);
+        scrollToBottom();
+    }
+
+    async function handleChatHttpResponse(response, turn, ui) {
+        if (response.status === 401) {
+            ui.aiContainer.remove();
+            handleUnauthorized();
+            return false;
+        }
+        if (!response.ok) {
+            throw new Error(await readErrorMessage(response));
+        }
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/event-stream')) {
+            await parseSseStream(response, createChatSseHandlers(turn, ui));
+        } else {
+            applyJsonChatResponse(turn, ui, await response.json());
+        }
+        return true;
+    }
+
+    async function executeChatTurnRequest(requestBody, turn, ui) {
         try {
             const response = await apiFetch('/chat', {
                 method: 'POST',
@@ -1082,181 +1316,41 @@
                     Accept: 'text/event-stream, application/json',
                 },
                 body: JSON.stringify(requestBody),
-                signal: controller.signal,
+                signal: ui.controller.signal,
             });
-
-            if (response.status === 401) {
-                aiContainer.remove();
-                handleUnauthorized();
-                return;
-            }
-            if (!response.ok) {
-                throw new Error(await readErrorMessage(response));
-            }
-
-            const contentType = (response.headers.get('content-type') || '').toLowerCase();
-            if (contentType.includes('text/event-stream')) {
-                await parseSseStream(response, {
-                    onEvent(eventName, data) {
-                        if (!data || typeof data !== 'object') {
-                            return;
-                        }
-                        if (eventName === 'meta') {
-                            meta = Object.assign({}, meta, data);
-                            if (data.conversation_id) {
-                                state.currentConversationId = String(data.conversation_id);
-                            }
-                            if (typeof data.persisted === 'boolean') {
-                                state.currentConversationPersisted = data.persisted;
-                            }
-                            if (Array.isArray(data.capability_warnings)) {
-                                capabilityWarnings = data.capability_warnings;
-                            }
-                            metaLine.classList.remove('d-none');
-                            renderMetaLine(metaLine, meta);
-                        } else if (eventName === 'delta') {
-                            const piece =
-                                typeof data.text === 'string'
-                                    ? data.text
-                                    : typeof data.delta === 'string'
-                                      ? data.delta
-                                      : typeof data.token === 'string'
-                                        ? data.token
-                                        : '';
-                            if (piece) {
-                                typingEl.remove();
-                                answerText += piece;
-                                renderSafeMarkdown(markdownEl, answerText);
-                                scrollToBottom();
-                            }
-                        } else if (eventName === 'citations') {
-                            if (Array.isArray(data.citations)) {
-                                citations = data.citations;
-                            }
-                            if (Array.isArray(data.unverified_citation_ids)) {
-                                unverifiedCitationIds = data.unverified_citation_ids;
-                            }
-                        } else if (eventName === 'safety') {
-                            safety = data.safety && typeof data.safety === 'object' ? data.safety : data;
-                        } else if (eventName === 'done') {
-                            if (typeof data.answer === 'string' && !answerText) {
-                                answerText = data.answer;
-                            }
-                            if (Array.isArray(data.medical_terms)) {
-                                medicalTerms = data.medical_terms;
-                            }
-                            if (Array.isArray(data.capability_warnings)) {
-                                capabilityWarnings = data.capability_warnings;
-                            }
-                            if (typeof data.persisted === 'boolean') {
-                                meta.persisted = data.persisted;
-                                state.currentConversationPersisted = data.persisted;
-                            }
-                            if (typeof data.latency_ms === 'number') {
-                                meta.latency_ms = data.latency_ms;
-                            }
-                            if (data.conversation_id) {
-                                state.currentConversationId = String(data.conversation_id);
-                            }
-                        } else if (eventName === 'error') {
-                            streamError = typeof data.message === 'string' ? data.message : 'An error occurred during generation.';
-                        }
-                    },
-                });
-            } else {
-                const data = await response.json();
-                typingEl.remove();
-                answerText = typeof data.answer === 'string' ? data.answer : '';
-                meta = {
-                    model_id: data.model_id,
-                    backend_mode: data.backend_mode,
-                    latency_ms: data.latency_ms,
-                    persisted: Boolean(data.persisted),
-                };
-                if (data.conversation_id) {
-                    state.currentConversationId = String(data.conversation_id);
-                }
-                state.currentConversationPersisted = Boolean(data.persisted);
-                citations = Array.isArray(data.citations) ? data.citations : [];
-                unverifiedCitationIds = Array.isArray(data.unverified_citation_ids) ? data.unverified_citation_ids : [];
-                medicalTerms = Array.isArray(data.medical_terms) ? data.medical_terms : [];
-                capabilityWarnings = Array.isArray(data.capability_warnings) ? data.capability_warnings : [];
-                safety = data.safety || null;
-            }
+            return await handleChatHttpResponse(response, turn, ui);
         } catch (err) {
             if (err && err.name === 'AbortError') {
-                aborted = true;
+                turn.aborted = true;
             } else {
-                streamError = err && err.message ? String(err.message) : 'Network error communicating with server.';
+                turn.streamError = err && err.message ? String(err.message) : 'Network error communicating with server.';
             }
+            return true;
         } finally {
-            typingEl.remove();
-            if (state.activeAbortController === controller) {
+            ui.typingEl.remove();
+            if (state.activeAbortController === ui.controller) {
                 state.activeAbortController = null;
             }
             setStreamingUi(false);
         }
+    }
 
-        if (streamError) {
-            if (!answerText) {
-                const box = document.createElement('div');
-                box.className = 'error-message';
-                box.textContent = streamError;
-                aiBody.appendChild(box);
-            } else {
-                const note = document.createElement('div');
-                note.className = 'error-message mt-2';
-                note.textContent = streamError;
-                aiBody.appendChild(note);
-            }
-            setStatus('Error occurred', true);
-            scrollToBottom();
+    async function handleSendMessage() {
+        if (state.activeAbortController) {
             return;
         }
-
-        if (Object.keys(meta).length > 0) {
-            metaLine.classList.remove('d-none');
-            renderMetaLine(metaLine, meta);
+        const query = els.userInput.value.trim();
+        if (!query) {
+            return;
         }
-
-        renderSafeMarkdown(markdownEl, answerText);
-        if (aborted) {
-            const stopped = document.createElement('div');
-            stopped.className = 'streaming-note';
-            stopped.textContent = 'Generation stopped by user.';
-            aiBody.appendChild(stopped);
+        const historyBeforeTurn = buildHistoryPayload();
+        const requestBody = buildChatRequestPayload(query, historyBeforeTurn);
+        const ui = prepareChatTurnUI(query);
+        const turn = createInitialTurnState();
+        const shouldFinalize = await executeChatTurnRequest(requestBody, turn, ui);
+        if (shouldFinalize) {
+            await finalizeChatTurnUI(turn, ui);
         }
-
-        renderSafetyInto(aiBody, safety);
-        renderCitationsInto(aiBody, citations, unverifiedCitationIds);
-
-        if (medicalTerms.length > 0) {
-            highlightTermsWithTreeWalker(markdownEl, medicalTerms);
-            renderTermsSummary(aiBody, medicalTerms);
-        } else if (
-            answerText
-            && !aborted
-            && capabilityWarnings.length === 0
-            && !(safety && safety.is_emergency_red_flag)
-        ) {
-            const detected = await fetchAndHighlightTerms(markdownEl, answerText);
-            if (detected.length > 0) {
-                renderTermsSummary(aiBody, detected);
-            }
-        }
-
-        renderCapabilityWarningsInto(aiBody, capabilityWarnings);
-
-        if (answerText) {
-            state.messages.push({ role: 'assistant', content: answerText, created_at: new Date().toISOString() });
-        }
-
-        if (meta.persisted && canPersist()) {
-            await loadConversations();
-        }
-
-        setStatus(aborted ? 'Stopped' : 'Ready', false);
-        scrollToBottom();
     }
 
     function openFileUploadModal() {
@@ -1298,45 +1392,32 @@
         }
     }
 
-    function appendDocumentCard(data) {
-        clearWelcomeIfOnlyMessage();
-        const { container, body } = createMessageShell('ai', new Date());
-        const meta = data && data.metadata && typeof data.metadata === 'object' ? data.metadata : {};
-        const tables = Array.isArray(data && data.tables) ? data.tables : [];
-        const chunks = Array.isArray(data && data.chunks) ? data.chunks : [];
-        const medicalTerms = Array.isArray(data && data.medical_terms) ? data.medical_terms : [];
-        const ocrWarnings = Array.isArray(meta.warnings) ? meta.warnings : [];
-        const ocrUsed = Boolean(meta.ocr_used || (data && data.safety && data.safety.requires_ocr_verification));
-        const hasNumericTables = tables.some((t) => t && t.requires_numeric_verification);
+    function appendDocModalityBadge(stats, payload) {
+        if (!payload.modality || !payload.modality.label) {
+            return;
+        }
+        const pct = typeof payload.modality.confidence === 'number'
+            ? ' (' + Math.round(payload.modality.confidence * 100) + '%)'
+            : '';
+        stats.push({ label: 'Modality', value: String(payload.modality.label) + pct });
+    }
 
-        const card = document.createElement('div');
-        card.className = 'doc-meta-card';
-
-        const header = document.createElement('div');
-        header.className = 'doc-meta-header';
-        header.appendChild(createIcon('fas fa-file-medical text-primary'));
-        header.appendChild(document.createTextNode(String(meta.file_name || 'Analyzed Document')));
-        card.appendChild(header);
-
+    function appendDocMetadataPills(card, payload, meta, counts) {
         const grid = document.createElement('div');
         grid.className = 'doc-meta-grid';
         const stats = [
             { label: 'File Type', value: meta.mime_type || 'Unknown' },
             { label: 'Pages', value: meta.page_count != null ? String(meta.page_count) : 'N/A' },
-            { label: 'Tables', value: String(tables.length) },
-            { label: 'Medical Terms', value: String(medicalTerms.length) },
-            { label: 'Chunks Processed', value: String(chunks.length) },
-            { label: 'OCR Used', value: ocrUsed ? 'Yes (verify)' : 'No' },
+            { label: 'Tables', value: String(counts.tableCount) },
+            { label: 'Medical Terms', value: String(counts.termCount) },
+            { label: 'Chunks Processed', value: String(counts.chunkCount) },
+            { label: 'OCR Used', value: counts.ocrUsed ? 'Yes (verify)' : 'No' },
         ];
-        if (meta.dimensions && Array.isArray(meta.dimensions) && meta.dimensions.length === 2) {
+        if (Array.isArray(meta.dimensions) && meta.dimensions.length === 2) {
             stats.push({ label: 'Dimensions', value: meta.dimensions[0] + ' × ' + meta.dimensions[1] });
         }
-        if (data && data.modality && data.modality.label) {
-            const pct = typeof data.modality.confidence === 'number'
-                ? ' (' + Math.round(data.modality.confidence * 100) + '%)'
-                : '';
-            stats.push({ label: 'Modality', value: String(data.modality.label) + pct });
-        }
+        appendDocModalityBadge(stats, payload);
+
         stats.forEach((item) => {
             const box = document.createElement('div');
             box.className = 'doc-stat';
@@ -1351,133 +1432,209 @@
             grid.appendChild(box);
         });
         card.appendChild(grid);
+    }
 
-        if (ocrUsed || hasNumericTables) {
-            const warnBox = document.createElement('div');
-            warnBox.className = 'ocr-warning-box';
-            const title = document.createElement('div');
-            title.className = 'fw-bold mb-1';
-            title.appendChild(createIcon('fas fa-exclamation-triangle me-1'));
-            title.appendChild(document.createTextNode('Dosage & Lab Decimal Verification Required'));
-            warnBox.appendChild(title);
-
-            const baseMsg = document.createElement('p');
-            baseMsg.className = 'mb-1 small';
-            baseMsg.textContent =
-                (data && data.safety && data.safety.ocr_verification_notice) ||
-                'OCR and table extraction can misread decimal points, units, or digits. Verify every medication dosage and lab value against the original file.';
-            warnBox.appendChild(baseMsg);
-
+    function appendDocWarnings(card, payload, ocrWarnings, needsVerification) {
+        if (!needsVerification) {
             if (ocrWarnings.length > 0) {
-                const list = document.createElement('ul');
-                list.className = 'small mb-0 ps-3';
-                ocrWarnings.forEach((w) => {
-                    const li = document.createElement('li');
-                    li.textContent = String(w);
-                    list.appendChild(li);
-                });
-                warnBox.appendChild(list);
+                renderCapabilityWarningsInto(card, ocrWarnings);
             }
-            card.appendChild(warnBox);
-        } else if (ocrWarnings.length > 0) {
-            renderCapabilityWarningsInto(card, ocrWarnings);
+            return;
         }
+        const warnBox = document.createElement('div');
+        warnBox.className = 'ocr-warning-box';
+        const title = document.createElement('div');
+        title.className = 'fw-bold mb-1';
+        title.appendChild(createIcon('fas fa-exclamation-triangle me-1'));
+        title.appendChild(document.createTextNode('Dosage & Lab Decimal Verification Required'));
+        warnBox.appendChild(title);
 
-        if (data && data.summary) {
-            const sumWrap = document.createElement('div');
-            sumWrap.className = 'markdown-content mt-2';
-            renderSafeMarkdown(sumWrap, String(data.summary));
-            if (medicalTerms.length > 0) {
-                highlightTermsWithTreeWalker(sumWrap, medicalTerms);
+        const baseMsg = document.createElement('p');
+        baseMsg.className = 'mb-1 small';
+        baseMsg.textContent =
+            (payload.safety && payload.safety.ocr_verification_notice) ||
+            'OCR and table extraction can misread decimal points, units, or digits. Verify every medication dosage and lab value against the original file.';
+        warnBox.appendChild(baseMsg);
+
+        if (ocrWarnings.length > 0) {
+            const list = document.createElement('ul');
+            list.className = 'small mb-0 ps-3';
+            ocrWarnings.forEach((w) => {
+                const li = document.createElement('li');
+                li.textContent = String(w);
+                list.appendChild(li);
+            });
+            warnBox.appendChild(list);
+        }
+        card.appendChild(warnBox);
+    }
+
+    function appendDocSummary(card, payload, medicalTerms) {
+        if (!payload.summary) {
+            return;
+        }
+        const sumWrap = document.createElement('div');
+        sumWrap.className = 'markdown-content mt-2';
+        renderSafeMarkdown(sumWrap, String(payload.summary));
+        if (medicalTerms.length > 0) {
+            highlightTermsWithTreeWalker(sumWrap, medicalTerms);
+        }
+        card.appendChild(sumWrap);
+    }
+
+    function createDocTableHeader(headers) {
+        const thead = document.createElement('thead');
+        const tr = document.createElement('tr');
+        headers.forEach((h) => {
+            const th = document.createElement('th');
+            th.textContent = String(h);
+            tr.appendChild(th);
+        });
+        thead.appendChild(tr);
+        return thead;
+    }
+
+    function createDocTableBody(rows) {
+        const tbody = document.createElement('tbody');
+        rows.slice(0, 10).forEach((row) => {
+            if (!Array.isArray(row)) {
+                return;
             }
-            card.appendChild(sumWrap);
-        }
+            const tr = document.createElement('tr');
+            row.forEach((cell) => {
+                const td = document.createElement('td');
+                td.textContent = String(cell);
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        return tbody;
+    }
 
-        if (tables.length > 0) {
-            const firstTable = tables[0];
-            if (firstTable && (Array.isArray(firstTable.headers) || Array.isArray(firstTable.rows))) {
-                const tableTitle = document.createElement('div');
-                tableTitle.className = 'small fw-semibold mt-2';
-                tableTitle.textContent =
-                    'Extracted Table Preview (Page ' + String(firstTable.page_number || 1) + '):';
-                card.appendChild(tableTitle);
-
-                const wrap = document.createElement('div');
-                wrap.className = 'doc-table-wrap';
-                const table = document.createElement('table');
-                if (Array.isArray(firstTable.headers) && firstTable.headers.length > 0) {
-                    const thead = document.createElement('thead');
-                    const tr = document.createElement('tr');
-                    firstTable.headers.forEach((h) => {
-                        const th = document.createElement('th');
-                        th.textContent = String(h);
-                        tr.appendChild(th);
-                    });
-                    thead.appendChild(tr);
-                    table.appendChild(thead);
-                }
-                if (Array.isArray(firstTable.rows) && firstTable.rows.length > 0) {
-                    const tbody = document.createElement('tbody');
-                    firstTable.rows.slice(0, 10).forEach((row) => {
-                        if (!Array.isArray(row)) {
-                            return;
-                        }
-                        const tr = document.createElement('tr');
-                        row.forEach((cell) => {
-                            const td = document.createElement('td');
-                            td.textContent = String(cell);
-                            tr.appendChild(td);
-                        });
-                        tbody.appendChild(tr);
-                    });
-                    table.appendChild(tbody);
-                }
-                wrap.appendChild(table);
-                card.appendChild(wrap);
-            }
+    function appendDocTables(card, tables) {
+        if (tables.length === 0) {
+            return;
         }
-
-        if (data && typeof data.extracted_text === 'string' && data.extracted_text.trim()) {
-            const details = document.createElement('details');
-            details.className = 'mt-2';
-            const summary = document.createElement('summary');
-            summary.className = 'small fw-semibold';
-            summary.textContent = 'View extracted text preview';
-            const pre = document.createElement('pre');
-            pre.className = 'doc-excerpt-pre mt-1';
-            pre.textContent = data.extracted_text.slice(0, 3000);
-            details.appendChild(summary);
-            details.appendChild(pre);
-            card.appendChild(details);
+        const firstTable = tables[0];
+        if (!firstTable || (!Array.isArray(firstTable.headers) && !Array.isArray(firstTable.rows))) {
+            return;
         }
+        const tableTitle = document.createElement('div');
+        tableTitle.className = 'small fw-semibold mt-2';
+        tableTitle.textContent =
+            'Extracted Table Preview (Page ' + String(firstTable.page_number || 1) + '):';
+        card.appendChild(tableTitle);
+
+        const wrap = document.createElement('div');
+        wrap.className = 'doc-table-wrap';
+        const table = document.createElement('table');
+        if (Array.isArray(firstTable.headers) && firstTable.headers.length > 0) {
+            table.appendChild(createDocTableHeader(firstTable.headers));
+        }
+        if (Array.isArray(firstTable.rows) && firstTable.rows.length > 0) {
+            table.appendChild(createDocTableBody(firstTable.rows));
+        }
+        wrap.appendChild(table);
+        card.appendChild(wrap);
+    }
+
+    function appendDocTextPreview(card, payload) {
+        if (typeof payload.extracted_text !== 'string' || !payload.extracted_text.trim()) {
+            return;
+        }
+        const details = document.createElement('details');
+        details.className = 'mt-2';
+        const summary = document.createElement('summary');
+        summary.className = 'small fw-semibold';
+        summary.textContent = 'View extracted text preview';
+        const pre = document.createElement('pre');
+        pre.className = 'doc-excerpt-pre mt-1';
+        pre.textContent = payload.extracted_text.slice(0, 3000);
+        details.appendChild(summary);
+        details.appendChild(pre);
+        card.appendChild(details);
+    }
+
+    function appendDocumentCard(data) {
+        clearWelcomeIfOnlyMessage();
+        const { container, body } = createMessageShell('ai', new Date());
+        const payload = data && typeof data === 'object' ? data : {};
+        const meta = payload.metadata && typeof payload.metadata === 'object' ? payload.metadata : {};
+        const tables = Array.isArray(payload.tables) ? payload.tables : [];
+        const chunks = Array.isArray(payload.chunks) ? payload.chunks : [];
+        const medicalTerms = Array.isArray(payload.medical_terms) ? payload.medical_terms : [];
+        const ocrWarnings = Array.isArray(meta.warnings) ? meta.warnings : [];
+        const ocrUsed = Boolean(meta.ocr_used || (payload.safety && payload.safety.requires_ocr_verification));
+        const hasNumericTables = tables.some((t) => t && t.requires_numeric_verification);
+
+        const card = document.createElement('div');
+        card.className = 'doc-meta-card';
+
+        const header = document.createElement('div');
+        header.className = 'doc-meta-header';
+        header.appendChild(createIcon('fas fa-file-medical text-primary'));
+        header.appendChild(document.createTextNode(String(meta.file_name || 'Analyzed Document')));
+        card.appendChild(header);
+
+        appendDocMetadataPills(card, payload, meta, {
+            tableCount: tables.length,
+            termCount: medicalTerms.length,
+            chunkCount: chunks.length,
+            ocrUsed,
+        });
+        appendDocWarnings(card, payload, ocrWarnings, ocrUsed || hasNumericTables);
+        appendDocSummary(card, payload, medicalTerms);
+        appendDocTables(card, tables);
+        appendDocTextPreview(card, payload);
 
         renderTermsSummary(card, medicalTerms);
         body.appendChild(card);
 
-        if (data && data.safety && data.safety.is_emergency_red_flag) {
-            renderSafetyInto(body, data.safety);
+        if (payload.safety && payload.safety.is_emergency_red_flag) {
+            renderSafetyInto(body, payload.safety);
         }
 
         els.chatMessages.appendChild(container);
         scrollToBottom();
     }
 
-    async function handleFileUpload() {
+    function showUploadModalError(message) {
+        els.uploadModalError.textContent = message;
+        els.uploadModalError.classList.remove('d-none');
+    }
+
+    function validateUploadFileSelection() {
         if (!canUpload()) {
-            els.uploadModalError.textContent = 'File upload requires the uploader or admin role.';
-            els.uploadModalError.classList.remove('d-none');
-            return;
+            showUploadModalError('File upload requires the uploader or admin role.');
+            return null;
         }
         const file = els.fileUploadInput.files && els.fileUploadInput.files[0];
         if (!file) {
-            els.uploadModalError.textContent = 'Please select a file before uploading.';
-            els.uploadModalError.classList.remove('d-none');
+            showUploadModalError('Please select a file before uploading.');
+            return null;
+        }
+        if (!ALLOWED_EXTENSIONS.has(getFileExtension(file.name))) {
+            showUploadModalError('Unsupported file type. Allowed: .pdf, .png, .jpg, .jpeg, .txt, .csv, .json');
+            return null;
+        }
+        return file;
+    }
+
+    function storeUploadedDocumentContext(data, fallbackName) {
+        if (typeof data.extracted_text !== 'string' || !data.extracted_text.trim()) {
             return;
         }
-        const ext = getFileExtension(file.name);
-        if (!ALLOWED_EXTENSIONS.has(ext)) {
-            els.uploadModalError.textContent = 'Unsupported file type. Allowed: .pdf, .png, .jpg, .jpeg, .txt, .csv, .json';
-            els.uploadModalError.classList.remove('d-none');
+        const meta = data.metadata || {};
+        const safety = data.safety || {};
+        state.documentContext = data.extracted_text.slice(0, MAX_DOC_CONTEXT_CHARS);
+        state.documentIsOcr = Boolean(meta.ocr_used || safety.requires_ocr_verification);
+        state.documentFileName = meta.file_name ? String(meta.file_name) : fallbackName;
+        updateDocContextBar();
+    }
+
+    async function handleFileUpload() {
+        const file = validateUploadFileSelection();
+        if (!file) {
             return;
         }
 
@@ -1508,17 +1665,7 @@
             }
             const data = await response.json();
             appendDocumentCard(data);
-
-            if (typeof data.extracted_text === 'string' && data.extracted_text.trim()) {
-                state.documentContext = data.extracted_text.slice(0, MAX_DOC_CONTEXT_CHARS);
-                state.documentIsOcr = Boolean(
-                    (data.metadata && data.metadata.ocr_used) ||
-                        (data.safety && data.safety.requires_ocr_verification)
-                );
-                state.documentFileName =
-                    (data.metadata && data.metadata.file_name) ? String(data.metadata.file_name) : file.name;
-                updateDocContextBar();
-            }
+            storeUploadedDocumentContext(data, file.name);
             setStatus('Document analyzed', false);
         } catch (err) {
             loadingEl.remove();
@@ -1596,6 +1743,26 @@
         });
     }
 
+    function appendSavedConversationMessage(msg) {
+        if (!msg || typeof msg.content !== 'string') {
+            return;
+        }
+        if (msg.role === 'user') {
+            appendUserMessage(msg.content, msg.created_at);
+            state.messages.push({ role: 'user', content: msg.content, created_at: msg.created_at });
+            return;
+        }
+        if (msg.role === 'assistant') {
+            const { container, body } = createMessageShell('ai', msg.created_at);
+            const md = document.createElement('div');
+            md.className = 'markdown-content';
+            renderSafeMarkdown(md, msg.content);
+            body.appendChild(md);
+            els.chatMessages.appendChild(container);
+            state.messages.push({ role: 'assistant', content: msg.content, created_at: msg.created_at });
+        }
+    }
+
     async function loadConversation(conversationId) {
         if (!canPersist()) {
             return;
@@ -1620,23 +1787,7 @@
             els.chatMessages.replaceChildren();
 
             const msgs = Array.isArray(detail.messages) ? detail.messages : [];
-            for (const msg of msgs) {
-                if (!msg || typeof msg.content !== 'string') {
-                    continue;
-                }
-                if (msg.role === 'user') {
-                    appendUserMessage(msg.content, msg.created_at);
-                    state.messages.push({ role: 'user', content: msg.content, created_at: msg.created_at });
-                } else if (msg.role === 'assistant') {
-                    const { container, body } = createMessageShell('ai', msg.created_at);
-                    const md = document.createElement('div');
-                    md.className = 'markdown-content';
-                    renderSafeMarkdown(md, msg.content);
-                    body.appendChild(md);
-                    els.chatMessages.appendChild(container);
-                    state.messages.push({ role: 'assistant', content: msg.content, created_at: msg.created_at });
-                }
-            }
+            msgs.forEach(appendSavedConversationMessage);
             if (msgs.length === 0) {
                 renderWelcomeMessage();
             }
@@ -1670,34 +1821,40 @@
         setStatus('New chat', false);
     }
 
+    async function deletePersistedConversation(convId) {
+        try {
+            const resp = await apiFetch('/conversations/' + encodeURIComponent(convId), {
+                method: 'DELETE',
+            });
+            if (resp.status === 401) {
+                handleUnauthorized();
+                return false;
+            }
+            if (!resp.ok && resp.status !== 404) {
+                throw new Error(await readErrorMessage(resp));
+            }
+            await loadConversations();
+            return true;
+        } catch (err) {
+            appendErrorMessage(
+                err && err.message ? String(err.message) : 'Failed to delete saved conversation on server.'
+            );
+            setStatus('Delete failed', true);
+            return false;
+        }
+    }
+
     async function clearCurrentChat() {
         if (!window.confirm('Clear the current chat?')) {
             return;
         }
         abortActiveStream();
         const convId = state.currentConversationId;
-        const wasPersisted = state.currentConversationPersisted && canPersist();
-
-        if (wasPersisted && convId) {
-            try {
-                const resp = await apiFetch('/conversations/' + encodeURIComponent(convId), {
-                    method: 'DELETE',
-                });
-                if (resp.status === 401) {
-                    handleUnauthorized();
-                    return;
-                }
-                if (!resp.ok && resp.status !== 404) {
-                    throw new Error(await readErrorMessage(resp));
-                }
-            } catch (err) {
-                appendErrorMessage(
-                    err && err.message ? String(err.message) : 'Failed to delete saved conversation on server.'
-                );
-                setStatus('Delete failed', true);
+        if (state.currentConversationPersisted && canPersist() && convId) {
+            const deleted = await deletePersistedConversation(convId);
+            if (!deleted) {
                 return;
             }
-            await loadConversations();
         }
         startNewChat();
         setStatus('Chat cleared', false);
@@ -1769,30 +1926,33 @@
         URL.revokeObjectURL(url);
     }
 
-    async function checkHealthAndCapabilities() {
+    function setServerStatusBadge(iconClasses, text) {
+        els.serverStatus.replaceChildren();
+        els.serverStatus.appendChild(createIcon(iconClasses));
+        els.serverStatus.appendChild(document.createTextNode(text));
+    }
+
+    async function checkServerReadiness() {
         try {
             const readyResp = await apiFetch('/health/ready', { method: 'GET' });
-            els.serverStatus.replaceChildren();
-            if (readyResp.ok) {
-                const ready = await readyResp.json();
-                const isDegraded = ready && ready.status === 'degraded';
-                els.serverStatus.appendChild(createIcon('fas fa-circle me-1 ' + (isDegraded ? 'text-warning' : 'text-success')));
-                els.serverStatus.appendChild(document.createTextNode(isDegraded ? 'Server Degraded' : 'Server Ready'));
-            } else {
-                els.serverStatus.appendChild(createIcon('fas fa-circle text-danger me-1'));
-                els.serverStatus.appendChild(document.createTextNode('Server Unavailable'));
-            }
-        } catch (_err) {
-            els.serverStatus.replaceChildren();
-            els.serverStatus.appendChild(createIcon('fas fa-circle text-danger me-1'));
-            els.serverStatus.appendChild(document.createTextNode('Server Disconnected'));
-        }
-
-        try {
-            const infoResp = await apiFetch('/health/info', { method: 'GET' });
-            if (infoResp.status === 401) {
+            if (!readyResp.ok) {
+                setServerStatusBadge('fas fa-circle text-danger me-1', 'Server Unavailable');
                 return;
             }
+            const ready = await readyResp.json();
+            const isDegraded = ready && ready.status === 'degraded';
+            setServerStatusBadge(
+                'fas fa-circle me-1 ' + (isDegraded ? 'text-warning' : 'text-success'),
+                isDegraded ? 'Server Degraded' : 'Server Ready'
+            );
+        } catch (_err) {
+            setServerStatusBadge('fas fa-circle text-danger me-1', 'Server Disconnected');
+        }
+    }
+
+    async function loadHealthInfo() {
+        try {
+            const infoResp = await apiFetch('/health/info', { method: 'GET' });
             if (!infoResp.ok) {
                 return;
             }
@@ -1820,6 +1980,27 @@
         }
     }
 
+    async function checkHealthAndCapabilities() {
+        await checkServerReadiness();
+        await loadHealthInfo();
+    }
+
+    function applyLoadedAuthSession(data) {
+        state.auth = {
+            authenticated: Boolean(data.authenticated),
+            auth_mode: String(data.auth_mode || 'local_loopback'),
+            user_id: data.user_id ? String(data.user_id) : null,
+            display_name: data.display_name ? String(data.display_name) : null,
+            roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+            persistence_available: Boolean(data.persistence_available),
+            persistence_opt_in: false,
+            csrf_token: data.csrf_token ? String(data.csrf_token) : null,
+        };
+        // Always keep Save History unchecked by default on boot.
+        els.saveHistoryToggle.checked = false;
+        applyAuthAndRoleUI();
+    }
+
     async function loadAuthSession() {
         try {
             const resp = await apiFetch('/auth/me', { method: 'GET' });
@@ -1837,20 +2018,7 @@
                 applyAuthAndRoleUI();
                 return;
             }
-            const data = await resp.json();
-            state.auth = {
-                authenticated: Boolean(data.authenticated),
-                auth_mode: String(data.auth_mode || 'local_loopback'),
-                user_id: data.user_id ? String(data.user_id) : null,
-                display_name: data.display_name ? String(data.display_name) : null,
-                roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
-                persistence_available: Boolean(data.persistence_available),
-                persistence_opt_in: false,
-                csrf_token: data.csrf_token ? String(data.csrf_token) : null,
-            };
-            // Always keep Save History unchecked by default on boot.
-            els.saveHistoryToggle.checked = false;
-            applyAuthAndRoleUI();
+            applyLoadedAuthSession(await resp.json());
             if (canPersist()) {
                 await loadConversations();
             }
@@ -1869,6 +2037,29 @@
         els.optionsDropdownBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     }
 
+    function bindOptionsDropdownEvents() {
+        if (!els.optionsDropdownBtn || !els.optionsMenu) {
+            return;
+        }
+        els.optionsDropdownBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            setOptionsMenuOpen(!els.optionsMenu.classList.contains('show'));
+        });
+        els.optionsMenu.addEventListener('click', () => {
+            setOptionsMenuOpen(false);
+        });
+        document.addEventListener('click', (event) => {
+            if (els.optionsDropdown && !els.optionsDropdown.contains(event.target)) {
+                setOptionsMenuOpen(false);
+            }
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+                setOptionsMenuOpen(false);
+            }
+        });
+    }
+
     function bindEvents() {
         els.sendMessageBtn.addEventListener('click', handleSendMessage);
         els.stopStreamBtn.addEventListener('click', abortActiveStream);
@@ -1879,26 +2070,7 @@
             }
         });
         setupAutoResizeTextarea(els.userInput);
-
-        if (els.optionsDropdownBtn && els.optionsMenu) {
-            els.optionsDropdownBtn.addEventListener('click', (event) => {
-                event.stopPropagation();
-                setOptionsMenuOpen(!els.optionsMenu.classList.contains('show'));
-            });
-            els.optionsMenu.addEventListener('click', () => {
-                setOptionsMenuOpen(false);
-            });
-            document.addEventListener('click', (event) => {
-                if (els.optionsDropdown && !els.optionsDropdown.contains(event.target)) {
-                    setOptionsMenuOpen(false);
-                }
-            });
-            document.addEventListener('keydown', (event) => {
-                if (event.key === 'Escape') {
-                    setOptionsMenuOpen(false);
-                }
-            });
-        }
+        bindOptionsDropdownEvents();
 
         els.newChatBtn.addEventListener('click', startNewChat);
         els.clearChatBtn.addEventListener('click', clearCurrentChat);

@@ -6,13 +6,14 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -254,6 +255,138 @@ def _register_exception_handlers(app: FastAPI) -> None:
         )
 
 
+@dataclass(frozen=True)
+class _OwnedResources:
+    """Resources created by create_app that must be closed on shutdown."""
+
+    providers: ProviderRegistry | None
+    egress: SafeEgressClient | None
+    oidc: OIDCClient | None
+    stores: tuple[SessionStore, ChatStore]
+
+
+def _resolve_stores(
+    settings: Settings,
+    session_store: SessionStore | None,
+    chat_store: ChatStore | None,
+) -> tuple[SessionStore, ChatStore]:
+    """Return caller-provided stores or build default ephemeral/SQLite stores."""
+    if session_store is not None and chat_store is not None:
+        return session_store, chat_store
+    default_session, default_chat = _build_stores(settings)
+    return session_store or default_session, chat_store or default_chat
+
+
+def _build_oidc_client(settings: Settings, oidc_client: OIDCClient | None) -> OIDCClient | None:
+    """Return the supplied OIDC client or initialize one when AuthMode.OIDC is active."""
+    if oidc_client is not None:
+        return oidc_client
+    if settings.auth_mode == AuthMode.OIDC:
+        return OIDCClient(settings.oidc)
+    return None
+
+
+def _build_lifespan(
+    owned: _OwnedResources,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """Create the FastAPI lifespan context manager that closes owned resources."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        """Close owned providers, egress client, OIDC client, and stores on shutdown."""
+        try:
+            yield
+        finally:
+            if owned.providers is not None:
+                await owned.providers.aclose()
+            if owned.egress is not None:
+                await owned.egress.aclose()
+            if owned.oidc is not None:
+                await owned.oidc.aclose()
+            for store in owned.stores:
+                closer = getattr(store, "close", None)
+                if callable(closer):
+                    closer()
+
+    return lifespan
+
+
+def _build_egress_client(settings: Settings) -> SafeEgressClient:
+    """Construct the SSRF-hardened outbound HTTP client from retrieval settings."""
+    retrieval = settings.retrieval
+    return SafeEgressClient(
+        allowed_hosts=retrieval.allowed_hosts,
+        connect_timeout_s=retrieval.connect_timeout_s,
+        read_timeout_s=retrieval.read_timeout_s,
+        max_response_bytes=retrieval.max_response_bytes,
+        per_host_rpm=retrieval.per_host_rpm,
+        circuit_breaker_failures=retrieval.circuit_breaker_failures,
+        circuit_breaker_cooldown_s=retrieval.circuit_breaker_cooldown_s,
+        user_agent=retrieval.user_agent,
+    )
+
+
+def _mount_static_frontend(app: FastAPI, static_dir: Path | None) -> None:
+    """Mount static frontend assets and serve index.html safely via StaticFiles."""
+    resolved_static = static_dir or _DEFAULT_STATIC_DIR
+    if not resolved_static.is_dir():
+        return
+    static_app = StaticFiles(directory=str(resolved_static))
+    app.mount("/static", static_app, name="static")
+    if (resolved_static / "index.html").is_file():
+
+        @app.get("/", include_in_schema=False)
+        async def serve_index(request: Request) -> Response:
+            """Serve the single-page frontend index.html file."""
+            return await static_app.get_response("index.html", request.scope)
+
+
+def _configure_middlewares_and_routes(
+    app: FastAPI,
+    settings: Settings,
+    static_dir: Path | None,
+) -> None:
+    """Attach security/CORS middleware (CORS outermost), error handlers, and routes."""
+    app.add_middleware(
+        RequestContextMiddleware,
+        rate_limiter=BoundedRateLimiter(
+            max_requests=settings.security.rate_limit_rpm,
+            window_seconds=60.0,
+            max_clients=settings.security.rate_limit_max_clients,
+        ),
+        trust_proxy_headers=settings.security.trust_proxy_headers,
+    )
+    app.add_middleware(
+        HostAllowlistMiddleware,
+        allowed_hosts=settings.security.allowed_hosts,
+    )
+    # Applied inside CORSMiddleware so CSP/nosniff/no-store apply even to 400/429/500 responses
+    app.add_middleware(SecurityHeadersMiddleware)
+    # Added last (outermost) per FastAPI/Starlette convention so CORS headers apply uniformly
+    # Strict CORS (no wildcard origins allowed by SecurityConfig)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.security.allowed_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    )
+
+    _register_exception_handlers(app)
+
+    for router in (
+        health.router,
+        auth.router,
+        chat.router,
+        documents.router,
+        terms.router,
+        conversations.router,
+    ):
+        app.include_router(router)
+
+    _mount_static_frontend(app, static_dir)
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -275,37 +408,11 @@ def create_app(
     owns_oidc = oidc_client is None and resolved_settings.auth_mode == AuthMode.OIDC
 
     active_providers = providers or build_provider_registry(resolved_settings)
-    default_session_store, default_chat_store = (
-        (session_store, chat_store)
-        if (session_store is not None and chat_store is not None)
-        else _build_stores(resolved_settings)
+    active_session_store, active_chat_store = _resolve_stores(
+        resolved_settings, session_store, chat_store
     )
-    active_session_store = session_store or default_session_store
-    active_chat_store = chat_store or default_chat_store
-    active_oidc = (
-        oidc_client
-        if oidc_client is not None
-        else (
-            OIDCClient(resolved_settings.oidc)
-            if resolved_settings.auth_mode == AuthMode.OIDC
-            else None
-        )
-    )
-
-    egress_client: SafeEgressClient | None = (
-        SafeEgressClient(
-            allowed_hosts=resolved_settings.retrieval.allowed_hosts,
-            connect_timeout_s=resolved_settings.retrieval.connect_timeout_s,
-            read_timeout_s=resolved_settings.retrieval.read_timeout_s,
-            max_response_bytes=resolved_settings.retrieval.max_response_bytes,
-            per_host_rpm=resolved_settings.retrieval.per_host_rpm,
-            circuit_breaker_failures=resolved_settings.retrieval.circuit_breaker_failures,
-            circuit_breaker_cooldown_s=resolved_settings.retrieval.circuit_breaker_cooldown_s,
-            user_agent=resolved_settings.retrieval.user_agent,
-        )
-        if owns_egress
-        else None
-    )
+    active_oidc = _build_oidc_client(resolved_settings, oidc_client)
+    egress_client = _build_egress_client(resolved_settings) if owns_egress else None
 
     active_retrieval = retrieval_service or _build_retrieval_service(
         resolved_settings, active_providers, egress_client
@@ -329,22 +436,12 @@ def create_app(
         search_web_default=resolved_settings.retrieval.search_web_default,
     )
 
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Close owned providers, egress client, OIDC client, and stores on shutdown."""
-        try:
-            yield
-        finally:
-            if owns_providers:
-                await active_providers.aclose()
-            if owns_egress and egress_client is not None:
-                await egress_client.aclose()
-            if owns_oidc and active_oidc is not None:
-                await active_oidc.aclose()
-            for store in (active_session_store, active_chat_store):
-                closer = getattr(store, "close", None)
-                if callable(closer):
-                    closer()
+    owned = _OwnedResources(
+        providers=active_providers if owns_providers else None,
+        egress=egress_client,
+        oidc=active_oidc if owns_oidc else None,
+        stores=(active_session_store, active_chat_store),
+    )
 
     app = FastAPI(
         title="ClinicalGPT",
@@ -352,7 +449,7 @@ def create_app(
         docs_url="/api/v1/docs" if resolved_settings.security.debug else None,
         redoc_url=None,
         openapi_url="/api/v1/openapi.json" if resolved_settings.security.debug else None,
-        lifespan=lifespan,
+        lifespan=_build_lifespan(owned),
     )
 
     app.state.settings = resolved_settings
@@ -365,51 +462,7 @@ def create_app(
     app.state.document_service = document_service
     app.state.chat_service = chat_service
 
-    app.add_middleware(
-        RequestContextMiddleware,
-        rate_limiter=BoundedRateLimiter(
-            max_requests=resolved_settings.security.rate_limit_rpm,
-            window_seconds=60.0,
-            max_clients=resolved_settings.security.rate_limit_max_clients,
-        ),
-        trust_proxy_headers=resolved_settings.security.trust_proxy_headers,
-    )
-    app.add_middleware(
-        HostAllowlistMiddleware,
-        allowed_hosts=resolved_settings.security.allowed_hosts,
-    )
-    # Applied inside CORSMiddleware so CSP/nosniff/no-store apply even to 400/429/500 responses
-    app.add_middleware(SecurityHeadersMiddleware)
-    # Added last (outermost) per FastAPI/Starlette convention so CORS headers apply uniformly
-    # Strict CORS (no wildcard origins allowed by SecurityConfig)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(resolved_settings.security.allowed_origins),
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
-    )
-
-    _register_exception_handlers(app)
-
-    app.include_router(health.router)
-    app.include_router(auth.router)
-    app.include_router(chat.router)
-    app.include_router(documents.router)
-    app.include_router(terms.router)
-    app.include_router(conversations.router)
-
-    resolved_static = static_dir or _DEFAULT_STATIC_DIR
-    if resolved_static.is_dir():
-        app.mount("/static", StaticFiles(directory=str(resolved_static)), name="static")
-        index_file = resolved_static / "index.html"
-        if index_file.is_file():
-
-            @app.get("/", include_in_schema=False)
-            async def serve_index() -> FileResponse:
-                """Serve the single-page frontend index.html file."""
-                return FileResponse(str(index_file))
-
+    _configure_middlewares_and_routes(app, resolved_settings, static_dir)
     return app
 
 
