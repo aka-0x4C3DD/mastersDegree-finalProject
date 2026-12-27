@@ -428,7 +428,7 @@ uv run --no-sync python scripts/check-browser.py --live-local
 - [AI agent setup](docs/ai-agent-setup.md) — sanitized MCP/skill templates, `.gitar/`/Copilot/Graphify rules and secret-hygiene boundaries
 - [Security model](docs/security-model.md) — threat posture, cryptography, CSP, egress controls and Trivy baseline
 - [Clinical safety](docs/clinical-safety.md) — intended use, red-flag handling, citation checks and OCR verification warnings
-- [Original project presentation shortcut]([mastersDegree-finalYearProject.pptx.url](https://www.slideshare.net/slideshow/mastersdegree-finalyearproject-clinicalgpt/279090128?utm_source=clipboard_share_button&utm_campaign=slideshare_make_sharing_viral_v2&utm_variation=variant&utm_medium=share))
+- [Original project presentation shortcut](mastersDegree-finalYearProject.pptx.url) — [SlideShare deck](https://www.slideshare.net/slideshow/mastersdegree-finalyearproject-clinicalgpt/279090128)
 
 **Dual licensing:** original material prior to the `main-alt` modernization is dedicated under **CC0-1.0 Universal** ([`LICENSE`](LICENSE)). Newly developed `main-alt` application code, tests, scripts, and CI workflows are licensed under **Apache-2.0** ([`LICENSE-APACHE`](LICENSE-APACHE)); third-party notices and Google HAI-DEF Section 3.2 pass-through terms are documented in [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
