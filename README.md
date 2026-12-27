@@ -420,4 +420,16 @@ uv run --no-sync python scripts/check-browser.py --live-local
 - [Clinical safety](docs/clinical-safety.md) — intended use, red-flag handling, citation checks and OCR verification warnings
 - [Original project presentation shortcut](mastersDegree-finalYearProject.pptx.url)
 
-**Dual licensing:** original project material prior to the `main-alt` modernization is dedicated under **CC0-1.0 Universal** ([`LICENSE`](LICENSE)). Newly developed `main-alt` application code, tests, scripts and CI workflows are licensed under **Apache-2.0** ([`LICENSE-APACHE`](LICENSE-APACHE)). Third-party notices and Google HAI-DEF Section 3.2 pass-through terms are listed in [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+**Dual licensing:** original material prior to the `main-alt` modernization is dedicated under **CC0-1.0 Universal** ([`LICENSE`](LICENSE)). Newly developed `main-alt` application code, tests, scripts, and CI workflows are licensed under **Apache-2.0** ([`LICENSE-APACHE`](LICENSE-APACHE)); third-party notices and Google HAI-DEF Section 3.2 pass-through terms are documented in [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+---
+
+<div align="center">
+
+**Made with 🧡 for the clinical AI research community.**
+
+ClinicalGPT (`main-alt`) · [CC0-1.0](LICENSE) & [Apache-2.0](LICENSE-APACHE) · [Notices](NOTICE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+[↑ Back to top](#clinicalgpt-medical-assistant)
+
+</div>
