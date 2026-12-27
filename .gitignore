@@ -64,6 +64,8 @@ hf_cache/
 *.sqlite3-shm
 lancedb_data/
 data/
+!showcase/data/
+!showcase/data/**
 datasets/
 processed_data/
 

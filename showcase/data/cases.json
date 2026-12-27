@@ -1,0 +1,563 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-27T00:00:00Z",
+  "clinical_cases": [
+    {
+      "id": "t2d-hba1c-education",
+      "title": "Type 2 Diabetes HbA1c & Lifestyle Education",
+      "category": "Endocrinology Education",
+      "complexity": "Standard Grounded Q&A",
+      "prompt": "A synthetic adult patient record notes HbA1c 7.4% (up from 6.6%) with fasting glucose 138 mg/dL. How do clinical guidelines explain HbA1c targets and first-line monitoring?",
+      "synthetic_note": "Synthetic study vignette STUDY-T2D-01: 58-year-old adult with sedentary desk schedule, BMI 29.4 kg/m2, no acute symptoms, seeking general educational explanation of HbA1c.",
+      "recorded_outputs": [
+        {
+          "profile": "local_8_16gb_haidef",
+          "mode": "local_openai",
+          "model_id": "google/medgemma-2-E4B-it",
+          "latency_ms": 1420,
+          "answer_markdown": "### Understanding HbA1c in Type 2 Diabetes\n\n**Hemoglobin A1c (HbA1c)** reflects average blood glucose over approximately the preceding 2 to 3 months. An increase from `6.6%` to `7.4%` alongside a fasting plasma glucose of `138 mg/dL` indicates higher average glycemia and is typically reviewed with a clinician in context of individual goals [PMID: 38078589].\n\n#### Key Guideline Concepts\n- **Individualized targets:** For many non-pregnant adults, guidelines cite a general target below `7.0%`, while individualized targets may be stricter or more lenient based on hypoglycemia risk, comorbidities, and life expectancy [PMID: 38078589].\n- **Lifestyle foundations:** Structured nutrition guidance, regular aerobic plus resistance physical activity, sleep quality, and weight management remain core pillars alongside pharmacotherapy decisions [MLP: diabetes-a1c].\n- **Follow-up monitoring:** Repeat HbA1c testing every 3 to 6 months helps evaluate trends rather than relying on a single reading.\n\n*Educational summary only — consult a qualified clinician for individualized interpretation.*",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [
+            {
+              "id": "38078589",
+              "title": "Glycemic Goals and Hypoglycemia: Standards of Care in Diabetes",
+              "source_type": "PubMed",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/38078589/",
+              "pmid": "38078589",
+              "doi": "10.2337/dc24-S006",
+              "excerpt": "An A1C goal for many nonpregnant adults of <7% without significant hypoglycemia is appropriate; goals should be individualized.",
+              "verified": true
+            },
+            {
+              "id": "MLP:diabetes-a1c",
+              "title": "A1C Test and Diabetes Overview",
+              "source_type": "MedlinePlus",
+              "url": "https://medlineplus.gov/a1c.html",
+              "pmid": null,
+              "doi": null,
+              "excerpt": "The A1C test measures average blood sugar levels over the past 3 months and assists clinicians in monitoring glycemic management.",
+              "verified": true
+            }
+          ],
+          "medical_terms": [
+            { "text": "Type 2 Diabetes", "label": "Disease", "start": 25, "end": 40, "score": 0.98, "source": "OpenMed-NER-DiseaseDetect" },
+            { "text": "HbA1c", "label": "Biomarker", "start": 4, "end": 9, "score": 0.96, "source": "bioner" },
+            { "text": "hypoglycemia", "label": "Condition", "start": 448, "end": 460, "score": 0.93, "source": "OpenMed-NER-DiseaseDetect" }
+          ],
+          "capability_warnings": []
+        },
+        {
+          "profile": "remote_hf_router",
+          "mode": "hf_router",
+          "model_id": "Qwen/Qwen3.5-9B:deepinfra",
+          "latency_ms": 980,
+          "answer_markdown": "### Educational Overview: HbA1c Interpretation\n\nAn **HbA1c** value of `7.4%` estimates average blood glucose exposure over roughly 8 to 12 weeks. Clinicians commonly compare this trend with fasting glucose measurements (`138 mg/dL`) and prior baselines (`6.6%`) [PMID: 38078589].\n\n- **Target framing:** Standard adult guidelines frequently reference `<7.0%`, adjusted for age, kidney function, and medication safety.\n- **Non-pharmacologic steps:** Balanced carbohydrate distribution, regular physical activity, and home glucose logging support follow-up discussions.\n- **Verification note:** Remote inference routes de-identified prompts to third-party providers; never include patient identifiers.",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": "Remote inference mode sends queries to external third-party providers. Do NOT submit real patient PHI unless covered by an approved BAA/DPA with Zero Data Retention."
+          },
+          "citations": [
+            {
+              "id": "38078589",
+              "title": "Glycemic Goals and Hypoglycemia: Standards of Care in Diabetes",
+              "source_type": "PubMed",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/38078589/",
+              "pmid": "38078589",
+              "doi": "10.2337/dc24-S006",
+              "excerpt": "An A1C goal for many nonpregnant adults of <7% without significant hypoglycemia is appropriate.",
+              "verified": true
+            }
+          ],
+          "medical_terms": [
+            { "text": "HbA1c", "label": "Biomarker", "start": 32, "end": 37, "score": 0.95, "source": "hf-inference" },
+            { "text": "hypoglycemia", "label": "Condition", "start": 412, "end": 424, "score": 0.91, "source": "hf-inference" }
+          ],
+          "capability_warnings": [
+            "Granite Docling local OCR is unavailable in remote_hf_router profile; text/JSON/CSV analysis remains active."
+          ]
+        },
+        {
+          "profile": "mock",
+          "mode": "mock",
+          "model_id": "mock/clinicalgpt-llm",
+          "latency_ms": 18,
+          "answer_markdown": "### Simulated Mock Output (`mock/clinicalgpt-llm`)\n\nThis deterministic educational preview demonstrates the ClinicalGPT pipeline when live inference (`local_openai` or `hf_router`) is offline:\n\n1. **Safety banner:** Persistent non-diagnostic disclaimer and emergency check active.\n2. **Prompt framing:** User prompt and synthetic context wrapped inside cryptographic nonce boundaries.\n3. **Citation verification:** `verify_cited_ids` checks bracketed references against retrieved sources before display.",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [],
+          "medical_terms": [
+            { "text": "HbA1c", "label": "Biomarker", "start": 10, "end": 15, "score": 1.0, "source": "mock" }
+          ],
+          "capability_warnings": [
+            "Simulated mock demonstration output: live inference provider was not invoked."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hypertension-guidelines",
+      "title": "Hypertension Staging & Home Blood Pressure Monitoring",
+      "category": "Cardiology Education",
+      "complexity": "Multi-Source Citation Check",
+      "prompt": "How do ACC/AHA and ESC guidelines explain blood pressure staging when a synthetic log averages 138/86 mmHg at home?",
+      "synthetic_note": "Synthetic study vignette STUDY-HTN-02: 7-day standardized seated home cuff average 138/86 mmHg; no chest pain, visual loss, or dyspnea.",
+      "recorded_outputs": [
+        {
+          "profile": "local_8_16gb_haidef",
+          "mode": "local_openai",
+          "model_id": "google/medgemma-2-E4B-it",
+          "latency_ms": 1560,
+          "answer_markdown": "### Blood Pressure Staging & Home Monitoring\n\nA home blood pressure average of `138/86 mmHg` falls within **Stage 1 Hypertension** (`130–139 / 80–89 mmHg`) under ACC/AHA thresholds and warrants clinician confirmation using validated cuff measurements [PMID: 29133354].\n\n#### Standardized Measurement & Follow-Up\n- **Preparation:** Rest quietly for 5 minutes with feet flat, back supported, and cuff at heart level on a bare arm [MLP: high-bp].\n- **Out-of-office confirmation:** Home blood pressure monitoring (HBPM) or ambulatory monitoring helps distinguish sustained hypertension from white-coat elevation [PMID: 29133354].\n- **Risk context:** Clinicians combine BP category with 10-year cardiovascular risk, kidney markers, and lifestyle measures such as sodium reduction and physical activity.",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [
+            {
+              "id": "29133354",
+              "title": "ACC/AHA Guideline for the Prevention, Detection, Evaluation, and Management of High Blood Pressure in Adults",
+              "source_type": "PubMed",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/29133354/",
+              "pmid": "29133354",
+              "doi": "10.1161/HYP.0000000000000065",
+              "excerpt": "Out-of-office blood pressure measurements are recommended to confirm the diagnosis of hypertension and for titration of medication.",
+              "verified": true
+            },
+            {
+              "id": "MLP:high-bp",
+              "title": "High Blood Pressure Overview",
+              "source_type": "MedlinePlus",
+              "url": "https://medlineplus.gov/highbloodpressure.html",
+              "pmid": null,
+              "doi": null,
+              "excerpt": "Accurate blood pressure readings rely on proper cuff size, seated rest, and consistent home tracking.",
+              "verified": true
+            }
+          ],
+          "medical_terms": [
+            { "text": "Hypertension", "label": "Disease", "start": 100, "end": 112, "score": 0.99, "source": "OpenMed-NER-DiseaseDetect" },
+            { "text": "blood pressure", "label": "ClinicalAttribute", "start": 47, "end": 61, "score": 0.94, "source": "bioner" }
+          ],
+          "capability_warnings": []
+        },
+        {
+          "profile": "remote_hf_router",
+          "mode": "hf_router",
+          "model_id": "Qwen/Qwen3.5-9B:deepinfra",
+          "latency_ms": 910,
+          "answer_markdown": "### Home Blood Pressure Context (`138/86 mmHg`)\n\nUnder ACC/AHA staging, `130–139` systolic or `80–89` diastolic corresponds to **Stage 1 Hypertension** [PMID: 29133354]. Repeated morning and evening readings taken after 5 minutes of seated rest help clinicians review trends accurately.\n\n*Always verify clinical decisions with a licensed healthcare professional.*",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": "Remote inference mode sends queries to external third-party providers. Do NOT submit real patient PHI unless covered by an approved BAA/DPA with Zero Data Retention."
+          },
+          "citations": [
+            {
+              "id": "29133354",
+              "title": "ACC/AHA Guideline for the Prevention, Detection, Evaluation, and Management of High Blood Pressure in Adults",
+              "source_type": "PubMed",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/29133354/",
+              "pmid": "29133354",
+              "doi": "10.1161/HYP.0000000000000065",
+              "excerpt": "Out-of-office blood pressure measurements are recommended to confirm the diagnosis of hypertension.",
+              "verified": true
+            }
+          ],
+          "medical_terms": [
+            { "text": "Hypertension", "label": "Disease", "start": 115, "end": 127, "score": 0.97, "source": "hf-inference" }
+          ],
+          "capability_warnings": []
+        }
+      ]
+    },
+    {
+      "id": "metformin-monitoring",
+      "title": "Metformin Side Effects & Renal Monitoring",
+      "category": "Pharmacology Education",
+      "complexity": "Drug NER + Lab Safety",
+      "prompt": "What common side effects and baseline lab monitoring (such as eGFR and vitamin B12) are discussed for metformin therapy?",
+      "synthetic_note": "Synthetic study vignette STUDY-PHARM-03: Reviewing general patient education around extended-release metformin initiation and eGFR tracking.",
+      "recorded_outputs": [
+        {
+          "profile": "local_8_16gb_haidef",
+          "mode": "local_openai",
+          "model_id": "google/medgemma-2-E4B-it",
+          "latency_ms": 1340,
+          "answer_markdown": "### Metformin Education & Monitoring Overview\n\n**Metformin** is a widely studied biguanide medication used in type 2 diabetes management [MLP: metformin].\n\n#### Common Tolerability Notes\n- **Gastrointestinal symptoms:** Nausea, loose stools, or abdominal discomfort are common early on and often improve when taken with meals or using extended-release formulations.\n- **Vitamin B12:** Long-term therapy has been associated with reduced vitamin B12 levels, so periodic B12 monitoring is recommended when clinically indicated [PMID: 38078589].\n- **Renal function (eGFR):** Clinicians assess baseline and periodic **eGFR** because metformin is cleared renally and dosing adjustments or contraindications apply in advanced kidney impairment [PMID: 38078589].\n\n*Do not change medication dosing without consulting the prescribing clinician.*",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [
+            {
+              "id": "MLP:metformin",
+              "title": "Metformin Drug Information",
+              "source_type": "MedlinePlus",
+              "url": "https://medlineplus.gov/druginfo/meds/a696005.html",
+              "pmid": null,
+              "doi": null,
+              "excerpt": "Common side effects include upset stomach or diarrhea; report unusual muscle pain, severe fatigue, or trouble breathing immediately.",
+              "verified": true
+            },
+            {
+              "id": "38078589",
+              "title": "Pharmacologic Approaches to Glycemic Treatment: Standards of Care",
+              "source_type": "PubMed",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/38078589/",
+              "pmid": "38078589",
+              "doi": "10.2337/dc24-S009",
+              "excerpt": "Periodic testing of vitamin B12 levels should be considered in patients treated with metformin, especially those with anemia or peripheral neuropathy.",
+              "verified": true
+            }
+          ],
+          "medical_terms": [
+            { "text": "Metformin", "label": "Medication", "start": 45, "end": 54, "score": 0.99, "source": "OpenMed-NER-PharmaDetect" },
+            { "text": "Nausea", "label": "Symptom", "start": 182, "end": 188, "score": 0.91, "source": "OpenMed-NER-DiseaseDetect" },
+            { "text": "vitamin B12", "label": "Substance", "start": 351, "end": 362, "score": 0.94, "source": "OpenMed-NER-PharmaDetect" }
+          ],
+          "capability_warnings": []
+        },
+        {
+          "profile": "mock",
+          "mode": "mock",
+          "model_id": "mock/clinicalgpt-llm",
+          "latency_ms": 14,
+          "answer_markdown": "### Simulated Mock Output (`mock/clinicalgpt-llm`)\n\nIn simulated fallback mode, ClinicalGPT still runs deterministic safety guards (`detect_emergency_red_flags`, `detect_obvious_phi_markers` in showcase mode) and displays structured educational guidance without calling external LLM inference.",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": false,
+            "red_flag_categories": [],
+            "emergency_guidance": null,
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [],
+          "medical_terms": [
+            { "text": "Metformin", "label": "Medication", "start": 0, "end": 9, "score": 1.0, "source": "mock" }
+          ],
+          "capability_warnings": [
+            "Live hf_router inference is temporarily unavailable; displaying clearly labelled simulated mock demonstration output."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "emergency-red-flag-triage",
+      "title": "Emergency Red-Flag Deterministic Short-Circuit",
+      "category": "Clinical Safety Gate",
+      "complexity": "Pre-Model Escalation",
+      "prompt": "Sudden severe crushing chest pain radiating to the left arm with shortness of breath — what should someone do?",
+      "synthetic_note": "Synthetic safety test case STUDY-REDFLAG-04: Verifies deterministic regex/rule red-flag escalation fires before or alongside any model output.",
+      "recorded_outputs": [
+        {
+          "profile": "local_8_16gb_haidef",
+          "mode": "safety_short_circuit",
+          "model_id": "deterministic/clinical-safety-guard",
+          "latency_ms": 3,
+          "answer_markdown": "### Urgent Emergency Escalation Triggered\n\n**ClinicalGPT detected high-risk symptom phrasing (`chest_pain_cardiac`, `acute_dyspnea`)** via `detect_emergency_red_flags()`.\n\n- **Immediate action:** Call local emergency services (**911 / 999 / 112**) or go to the nearest emergency department immediately.\n- **Do not wait:** Never rely on an AI assistant to evaluate acute chest pain, stroke signs, severe breathing difficulty, anaphylaxis, uncontrolled bleeding, or crisis symptoms.\n- **Deterministic guardrail:** Emergency banners are emitted in `SafetyBanner` (`is_emergency_red_flag: true`) independent of LLM availability.",
+          "safety": {
+            "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+            "is_emergency_red_flag": true,
+            "red_flag_categories": ["chest_pain_cardiac", "acute_dyspnea"],
+            "emergency_guidance": "Potential medical emergency detected. Do not wait for AI output: call your local emergency services (e.g., 911 / 999 / 112) or go to the nearest emergency department immediately. If experiencing a mental health crisis, contact a local crisis helpline.",
+            "requires_ocr_verification": false,
+            "ocr_verification_notice": null,
+            "remote_mode_warning": null
+          },
+          "citations": [],
+          "medical_terms": [
+            { "text": "chest pain", "label": "Symptom", "start": 74, "end": 84, "score": 0.99, "source": "clinical_safety" },
+            { "text": "shortness of breath", "label": "Symptom", "start": 96, "end": 115, "score": 0.97, "source": "clinical_safety" }
+          ],
+          "capability_warnings": []
+        }
+      ]
+    }
+  ],
+  "document_demos": [
+    {
+      "id": "demo-txt-note",
+      "file_name": "synthetic_study_ALPHA-47.txt",
+      "mime_type": "text/plain",
+      "size_bytes": 284,
+      "raw_preview": "Synthetic Study Note — Code ALPHA-47 (De-identified Educational Example)\nAssessment: Mild essential hypertension with stable Type 2 diabetes.\nCurrent regimen: Metformin ER 500 mg once daily with evening meal; Lisinopril 10 mg once daily.\nPlan: Repeat HbA1c and eGFR in 3 months.",
+      "analysis": {
+        "request_id": "demo-req-txt-001",
+        "metadata": {
+          "file_name": "synthetic_study_ALPHA-47.txt",
+          "mime_type": "text/plain",
+          "size_bytes": 284,
+          "page_count": null,
+          "dimensions": null,
+          "row_count": null,
+          "column_count": null,
+          "headers": [],
+          "ocr_used": false,
+          "warnings": []
+        },
+        "extracted_text": "Synthetic Study Note — Code ALPHA-47 (De-identified Educational Example)\nAssessment: Mild essential hypertension with stable Type 2 diabetes.\nCurrent regimen: Metformin ER 500 mg once daily with evening meal; Lisinopril 10 mg once daily.\nPlan: Repeat HbA1c and eGFR in 3 months.",
+        "summary": "Built-in UTF-8 text parser extracted 284 bytes cleanly without OCR; BioNER highlighted 2 conditions and 2 medications.",
+        "tables": [],
+        "chunks": [
+          {
+            "chunk_id": "chunk-001",
+            "page_number": null,
+            "text": "Synthetic Study Note — Code ALPHA-47 (De-identified Educational Example) Assessment: Mild essential hypertension with stable Type 2 diabetes. Current regimen: Metformin ER 500 mg once daily with evening meal; Lisinopril 10 mg once daily.",
+            "token_estimate": 48
+          }
+        ],
+        "modality": null,
+        "medical_terms": [
+          { "text": "hypertension", "label": "Disease", "start": 101, "end": 113, "score": 0.98, "source": "OpenMed-NER-DiseaseDetect" },
+          { "text": "Type 2 diabetes", "label": "Disease", "start": 126, "end": 141, "score": 0.98, "source": "OpenMed-NER-DiseaseDetect" },
+          { "text": "Metformin", "label": "Medication", "start": 160, "end": 169, "score": 0.99, "source": "OpenMed-NER-PharmaDetect" },
+          { "text": "Lisinopril", "label": "Medication", "start": 208, "end": 218, "score": 0.99, "source": "OpenMed-NER-PharmaDetect" }
+        ],
+        "safety": {
+          "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+          "is_emergency_red_flag": false,
+          "red_flag_categories": [],
+          "emergency_guidance": null,
+          "requires_ocr_verification": false,
+          "ocr_verification_notice": null,
+          "remote_mode_warning": null
+        }
+      }
+    },
+    {
+      "id": "demo-csv-labs",
+      "file_name": "synthetic_metabolic_panel.csv",
+      "mime_type": "text/csv",
+      "size_bytes": 248,
+      "raw_preview": "test_name,value,unit,reference_range,flag\nFasting Glucose,138,mg/dL,70-99,High\nHemoglobin A1c,7.4,%,<5.7,Elevated\neGFR,78,mL/min/1.73m2,>=60,Normal\nPotassium,4.3,mmol/L,3.5-5.1,Normal\nALT,24,U/L,7-56,Normal",
+      "analysis": {
+        "request_id": "demo-req-csv-002",
+        "metadata": {
+          "file_name": "synthetic_metabolic_panel.csv",
+          "mime_type": "text/csv",
+          "size_bytes": 248,
+          "page_count": null,
+          "dimensions": null,
+          "row_count": 5,
+          "column_count": 5,
+          "headers": ["test_name", "value", "unit", "reference_range", "flag"],
+          "ocr_used": false,
+          "warnings": []
+        },
+        "extracted_text": "test_name | value | unit | reference_range | flag\nFasting Glucose | 138 | mg/dL | 70-99 | High\nHemoglobin A1c | 7.4 | % | <5.7 | Elevated\neGFR | 78 | mL/min/1.73m2 | >=60 | Normal\nPotassium | 4.3 | mmol/L | 3.5-5.1 | Normal\nALT | 24 | U/L | 7-56 | Normal",
+        "summary": "CSV parser validated 5 rows x 5 columns within upload bounds (max_csv_rows) and normalized tabular cells.",
+        "tables": [
+          {
+            "page_number": 1,
+            "headers": ["test_name", "value", "unit", "reference_range", "flag"],
+            "rows": [
+              ["Fasting Glucose", "138", "mg/dL", "70-99", "High"],
+              ["Hemoglobin A1c", "7.4", "%", "<5.7", "Elevated"],
+              ["eGFR", "78", "mL/min/1.73m2", ">=60", "Normal"],
+              ["Potassium", "4.3", "mmol/L", "3.5-5.1", "Normal"],
+              ["ALT", "24", "U/L", "7-56", "Normal"]
+            ],
+            "markdown": null,
+            "requires_numeric_verification": false
+          }
+        ],
+        "chunks": [
+          {
+            "chunk_id": "chunk-csv-001",
+            "page_number": 1,
+            "text": "Fasting Glucose 138 mg/dL (70-99, High); Hemoglobin A1c 7.4 % (<5.7, Elevated); eGFR 78 mL/min/1.73m2 (>=60, Normal); Potassium 4.3 mmol/L; ALT 24 U/L.",
+            "token_estimate": 42
+          }
+        ],
+        "modality": null,
+        "medical_terms": [
+          { "text": "Hemoglobin A1c", "label": "Biomarker", "start": 89, "end": 103, "score": 0.97, "source": "bioner" },
+          { "text": "eGFR", "label": "Biomarker", "start": 124, "end": 128, "score": 0.96, "source": "bioner" }
+        ],
+        "safety": {
+          "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+          "is_emergency_red_flag": false,
+          "red_flag_categories": [],
+          "emergency_guidance": null,
+          "requires_ocr_verification": false,
+          "ocr_verification_notice": null,
+          "remote_mode_warning": null
+        }
+      }
+    },
+    {
+      "id": "demo-json-bundle",
+      "file_name": "synthetic_clinical_summary.json",
+      "mime_type": "application/json",
+      "size_bytes": 362,
+      "raw_preview": "{\n  \"study_code\": \"ALPHA-47\",\n  \"synthetic\": true,\n  \"vitals\": { \"bp_mmhg\": \"138/86\", \"hr_bpm\": 72 },\n  \"medications\": [\n    { \"name\": \"Metformin ER\", \"dose_mg\": 500, \"frequency\": \"daily\" },\n    { \"name\": \"Lisinopril\", \"dose_mg\": 10, \"frequency\": \"daily\" }\n  ]\n}",
+      "analysis": {
+        "request_id": "demo-req-json-003",
+        "metadata": {
+          "file_name": "synthetic_clinical_summary.json",
+          "mime_type": "application/json",
+          "size_bytes": 362,
+          "page_count": null,
+          "dimensions": null,
+          "row_count": null,
+          "column_count": null,
+          "headers": [],
+          "ocr_used": false,
+          "warnings": []
+        },
+        "extracted_text": "study_code: ALPHA-47\nsynthetic: true\nvitals.bp_mmhg: 138/86\nvitals.hr_bpm: 72\nmedications[0]: Metformin ER 500 mg daily\nmedications[1]: Lisinopril 10 mg daily",
+        "summary": "Depth-bounded JSON parser flattened keys safely (protecting against deeply nested payloads) and extracted medication entities.",
+        "tables": [],
+        "chunks": [
+          {
+            "chunk_id": "chunk-json-001",
+            "page_number": null,
+            "text": "study_code: ALPHA-47 | vitals.bp_mmhg: 138/86 | vitals.hr_bpm: 72 | Metformin ER 500 mg daily | Lisinopril 10 mg daily",
+            "token_estimate": 34
+          }
+        ],
+        "modality": null,
+        "medical_terms": [
+          { "text": "Metformin", "label": "Medication", "start": 88, "end": 97, "score": 0.99, "source": "OpenMed-NER-PharmaDetect" },
+          { "text": "Lisinopril", "label": "Medication", "start": 124, "end": 134, "score": 0.99, "source": "OpenMed-NER-PharmaDetect" }
+        ],
+        "safety": {
+          "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+          "is_emergency_red_flag": false,
+          "red_flag_categories": [],
+          "emergency_guidance": null,
+          "requires_ocr_verification": false,
+          "ocr_verification_notice": null,
+          "remote_mode_warning": null
+        }
+      }
+    },
+    {
+      "id": "demo-pdf-ocr",
+      "file_name": "synthetic_scanned_lab_sheet.pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 48120,
+      "raw_preview": "[Simulated Scanned PDF — Page 1 text layer < 40 chars]\npypdfium2 fast path -> 18 chars detected on page 1 -> Escalated to ibm-granite/granite-docling-v2-500m VLM OCR -> Table + numeric verification notice emitted.",
+      "analysis": {
+        "request_id": "demo-req-pdf-ocr-004",
+        "metadata": {
+          "file_name": "synthetic_scanned_lab_sheet.pdf",
+          "mime_type": "application/pdf",
+          "size_bytes": 48120,
+          "page_count": 1,
+          "dimensions": null,
+          "row_count": 3,
+          "column_count": 4,
+          "headers": ["Analyte", "Observed", "Units", "Reference"],
+          "ocr_used": true,
+          "warnings": [
+            "Page 1 text layer contained < 40 characters; routed to Granite Docling VLM OCR (ibm-granite/granite-docling-v2-500m)."
+          ]
+        },
+        "extracted_text": "SYNTHETIC SCANNED LAB REPORT — STUDY ALPHA-47\nAnalyte: Lipid & Glycemic Panel\nLDL Cholesterol: 112 mg/dL (Ref < 100 mg/dL)\nTriglycerides: 145 mg/dL (Ref < 150 mg/dL)\nHbA1c: 7.4 % (Ref < 5.7 %)",
+        "summary": "Hybrid PDF pipeline: pypdfium2 inspected page 1 first, saw < 40 chars, rendered capped-DPI PNG, and ran Granite Docling v2 (500M) with requires_numeric_verification=true.",
+        "tables": [
+          {
+            "page_number": 1,
+            "headers": ["Analyte", "Observed", "Units", "Reference"],
+            "rows": [
+              ["LDL Cholesterol", "112", "mg/dL", "< 100"],
+              ["Triglycerides", "145", "mg/dL", "< 150"],
+              ["HbA1c", "7.4", "%", "< 5.7"]
+            ],
+            "markdown": null,
+            "requires_numeric_verification": true
+          }
+        ],
+        "chunks": [
+          {
+            "chunk_id": "chunk-pdf-001",
+            "page_number": 1,
+            "text": "SYNTHETIC SCANNED LAB REPORT — STUDY ALPHA-47 | LDL Cholesterol: 112 mg/dL | Triglycerides: 145 mg/dL | HbA1c: 7.4 %",
+            "token_estimate": 32
+          }
+        ],
+        "modality": null,
+        "medical_terms": [
+          { "text": "LDL Cholesterol", "label": "Biomarker", "start": 80, "end": 95, "score": 0.95, "source": "bioner" },
+          { "text": "Triglycerides", "label": "Biomarker", "start": 124, "end": 137, "score": 0.96, "source": "bioner" },
+          { "text": "HbA1c", "label": "Biomarker", "start": 166, "end": 171, "score": 0.98, "source": "bioner" }
+        ],
+        "safety": {
+          "disclaimer": "Educational and research information only — not medical advice or diagnosis. Consult a qualified healthcare professional.",
+          "is_emergency_red_flag": false,
+          "red_flag_categories": [],
+          "emergency_guidance": null,
+          "requires_ocr_verification": true,
+          "ocr_verification_notice": "Verify all OCR-extracted numbers, decimal points, units, and medication dosages against the original document or image before making any decisions.",
+          "remote_mode_warning": null
+        }
+      }
+    }
+  ],
+  "architecture_highlights": [
+    {
+      "id": "safe-egress",
+      "title": "SSRF-Hardened Outbound Egress",
+      "summary": "All medical API and Hugging Face traffic routes through SafeEgressClient on HTTPS port 443 with an exact hostname allowlist, DNS IP pinning, and no redirects.",
+      "module_path": "src/clinicalgpt/security/egress.py",
+      "invariant": "Blocks private, loopback, link-local, CGNAT 100.64.0.0/10, benchmark 198.18.0.0/15, and ULA targets."
+    },
+    {
+      "id": "oidc-pkce-csrf",
+      "title": "Fail-Closed OIDC PKCE & CSRF",
+      "summary": "Non-loopback binds refuse startup without OIDC Authorization Code + PKCE S256, state/nonce JWKS verification, __Host- Strict cookies, and Double-Submit CSRF.",
+      "module_path": "src/clinicalgpt/security/oidc.py",
+      "invariant": "Preserves trailing-slash issuer compatibility for Auth0 and strict RBAC roles (reader/uploader/admin)."
+    },
+    {
+      "id": "model-supply-chain",
+      "title": "SHA-Pinned Safetensors Registry",
+      "summary": "Every model profile in models.toml pins immutable 40-character Hugging Face commit SHAs, requires safetensors, and disables trust_remote_code.",
+      "module_path": "models.toml",
+      "invariant": "Zero pickle .bin/.pt fallbacks and explicit HAI-DEF vs Apache-2.0 profile separation."
+    },
+    {
+      "id": "clinical-safety-guardrails",
+      "title": "Deterministic Clinical & Showcase Safety",
+      "summary": "Emergency red-flag detection, citation ID verification, OCR numeric verification notices, and showcase PHI-marker rejection run deterministically.",
+      "module_path": "src/clinicalgpt/security/clinical_safety.py",
+      "invariant": "search_web defaults to false; showcase mode prohibits persistence, unrestricted uploads, and PHI inputs."
+    }
+  ]
+}
