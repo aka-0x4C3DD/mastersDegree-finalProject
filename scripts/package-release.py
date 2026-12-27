@@ -634,9 +634,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the release packaging or verification pipeline and return process exit code."""
-    args = parse_args(argv)
+def _execute_release_pipeline(args: argparse.Namespace) -> None:
+    """Execute the release build, staging, checksum, and verification pipeline."""
     out_dir = args.out_dir if args.out_dir.is_absolute() else (REPO_ROOT / args.out_dir)
     package_name, package_version, py_ver = _read_project_metadata(REPO_ROOT)
 
@@ -646,7 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.smoke_wheel:
             _smoke_test_wheel(wheel_path, out_dir / REQUIREMENTS_RUNTIME_FILENAME)
         print(f"package-release: VERIFIED ({verified_count} checksummed files in {out_dir})")
-        return 0
+        return
 
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.skip_build:
@@ -677,6 +676,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"package-release: OK ({package_name} {package_version}, {verified_count} files staged in "
         f"{out_dir}, wheel={wheel_path.name}, sdist={sdist_path.name})"
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the release packaging or verification pipeline and return process exit code."""
+    args = parse_args(argv)
+    try:
+        _execute_release_pipeline(args)
+    except (
+        RuntimeError,
+        ValueError,
+        OSError,
+        KeyError,
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        tarfile.TarError,
+        subprocess.CalledProcessError,
+    ) as exc:
+        print(f"package-release: ERROR: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

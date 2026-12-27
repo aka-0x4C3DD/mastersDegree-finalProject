@@ -339,7 +339,21 @@ do_verify() {
     echo "ERROR: clinicalgpt executable not found at $cli_bin" >&2
     exit 1
   fi
-  run_cmd "$cli_bin" doctor --no-check-endpoints
+  local -a doctor_cmd=("$cli_bin" doctor --no-check-endpoints)
+  if [[ "$MODE" != "wheel" && ! -f "models.toml" && -z "${CLINICALGPT_MODELS_MANIFEST+x}" && -f "${REPO_ROOT_ABS}/models.toml" ]]; then
+    doctor_cmd+=(--manifest "${REPO_ROOT_ABS}/models.toml")
+  fi
+  if [[ "$MODE" == "mock" ]]; then
+    if [[ "$DRY_RUN" == "true" ]]; then
+      printf '[dry-run] CLINICALGPT_EXECUTION_MODE=mock'
+      printf ' %q' "${doctor_cmd[@]}"
+      printf '\n'
+    else
+      CLINICALGPT_EXECUTION_MODE=mock "${doctor_cmd[@]}"
+    fi
+  else
+    run_cmd "${doctor_cmd[@]}"
+  fi
   if [[ "$DRY_RUN" == "true" ]]; then
     printf '[dry-run] CLINICALGPT_EXECUTION_MODE=mock %q smoke\n' "$cli_bin"
   else

@@ -382,3 +382,246 @@ def test_bootstrap_safe_uninstall(tmp_path: Path) -> None:
     # Refuses unsafe root or repo-root uninstall
     assert _run_bootstrap(["--uninstall", "--prefix", "/"]).returncode == 2
     assert _run_bootstrap(["--uninstall", "--prefix", str(REPO_ROOT)]).returncode == 2
+
+
+def _stage_minimal_release_dir(mod: ModuleType, out_dir: Path) -> tuple[Path, Path]:
+    """Create minimal valid release artifacts in out_dir for --skip-build / --verify-only tests."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wheel_path = out_dir / "clinicalgpt-2.0.0-py3-none-any.whl"
+    sdist_path = out_dir / "clinicalgpt-2.0.0.tar.gz"
+    _write_synthetic_wheel(wheel_path, mod.REQUIRED_WHEEL_ENTRIES)
+    _write_synthetic_sdist(sdist_path, "clinicalgpt-2.0.0", mod.REQUIRED_SDIST_ENTRIES)
+    for filename in (mod.SBOM_CORE_FILENAME, mod.SBOM_ALL_EXTRAS_FILENAME):
+        (out_dir / filename).write_text(
+            json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5"}),
+            encoding="utf-8",
+        )
+    (out_dir / mod.REQUIREMENTS_RUNTIME_FILENAME).write_text("fastapi==0.115.0\n", encoding="utf-8")
+    mod._stage_reference_files(REPO_ROOT, out_dir)
+    (out_dir / mod.PACKAGING_MANIFEST_FILENAME).write_text(
+        '{"schema_version": 1}\n', encoding="utf-8"
+    )
+    mod.write_sha256sums(out_dir)
+    return wheel_path, sdist_path
+
+
+def test_package_release_main_verify_and_epoch_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_package_release()
+
+    with pytest.raises(SystemExit) as help_exc:
+        mod.main(["--help"])
+    assert help_exc.value.code == 0
+
+    with pytest.raises(SystemExit) as bad_exc:
+        mod.main(["--unknown-release-flag"])
+    assert bad_exc.value.code == 2
+    capsys.readouterr()
+
+    # Missing directory -> exit 1 with diagnostic
+    missing_dir = tmp_path / "does-not-exist"
+    assert mod.main(["--out-dir", str(missing_dir), "--verify-only"]) == 1
+    assert "package-release: ERROR:" in capsys.readouterr().err
+
+    # Corrupt wheel (zipfile.BadZipFile) -> exit 1
+    bad_wheel_dir = tmp_path / "bad-wheel"
+    wheel_path, _ = _stage_minimal_release_dir(mod, bad_wheel_dir)
+    wheel_path.write_bytes(b"not-a-zip-archive")
+    mod.write_sha256sums(bad_wheel_dir)
+    assert mod.main(["--out-dir", str(bad_wheel_dir), "--verify-only"]) == 1
+    assert "package-release: ERROR:" in capsys.readouterr().err
+
+    # Corrupt sdist (tarfile.TarError) -> exit 1
+    bad_sdist_dir = tmp_path / "bad-sdist"
+    _, sdist_path = _stage_minimal_release_dir(mod, bad_sdist_dir)
+    sdist_path.write_bytes(b"not-a-gzip-tar-archive")
+    mod.write_sha256sums(bad_sdist_dir)
+    assert mod.main(["--out-dir", str(bad_sdist_dir), "--verify-only"]) == 1
+    assert "package-release: ERROR:" in capsys.readouterr().err
+
+    # Invalid SOURCE_DATE_EPOCH (ValueError) during --skip-build -> exit 1
+    epoch_dir = tmp_path / "bad-epoch"
+    _stage_minimal_release_dir(mod, epoch_dir)
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "not-an-int")
+    assert mod.main(["--out-dir", str(epoch_dir), "--skip-build"]) == 1
+    err = capsys.readouterr().err
+    assert "package-release: ERROR:" in err
+    assert "SOURCE_DATE_EPOCH" in err
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeError("boom runtime"),
+        OSError("disk full"),
+        KeyError("version"),
+        subprocess.CalledProcessError(2, ["uv", "build"]),
+    ],
+)
+def test_package_release_main_handles_pipeline_exceptions(
+    exc: Exception, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_package_release()
+
+    def _raise(_args: object) -> None:
+        raise exc
+
+    monkeypatch.setattr(mod, "_execute_release_pipeline", _raise)
+    assert mod.main(["--verify-only"]) == 1
+    assert "package-release: ERROR:" in capsys.readouterr().err
+
+
+def _setup_bootstrap_verify_stubs(
+    tmp_path: Path, name: str
+) -> tuple[Path, Path, Path, dict[str, str]]:
+    """Create isolated work_dir, stub uv, and logging stub clinicalgpt binary."""
+    case_dir = tmp_path / name
+    work_dir = case_dir / "work"
+    prefix = case_dir / "venv"
+    fake_bin = case_dir / "fake_bin"
+    log_path = case_dir / "cli_calls.jsonl"
+
+    work_dir.mkdir(parents=True)
+    (prefix / "bin").mkdir(parents=True)
+    fake_bin.mkdir(parents=True)
+
+    (work_dir / ".env.example").write_text(
+        "CLINICALGPT_EXECUTION_MODE=local_openai\nCLINICALGPT_HOST=127.0.0.1\n",
+        encoding="utf-8",
+    )
+
+    fake_uv = fake_bin / "uv"
+    fake_uv.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_uv.chmod(0o755)
+
+    stub_py = prefix / "bin" / "python"
+    stub_py.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    stub_py.chmod(0o755)
+
+    stub_cli = prefix / "bin" / "clinicalgpt"
+    stub_cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        f"with open({str(log_path)!r}, 'a', encoding='utf-8') as fh:\n"
+        "    fh.write(json.dumps({'mode': os.environ.get('CLINICALGPT_EXECUTION_MODE'), "
+        "'argv': sys.argv[1:]}) + '\\n')\n",
+        encoding="utf-8",
+    )
+    stub_cli.chmod(0o755)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{os.environ.get('PATH', '')}"
+    env.pop("CLINICALGPT_MODELS_MANIFEST", None)
+    env.pop("CLINICALGPT_EXECUTION_MODE", None)
+    return work_dir, prefix, log_path, env
+
+
+def _read_cli_calls(log_path: Path) -> list[dict[str, object]]:
+    """Read logged JSON lines from the stub clinicalgpt binary."""
+    return [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def test_bootstrap_verify_isolated_cwd_mock_and_manifest_precedence(tmp_path: Path) -> None:
+    expected_manifest = str((REPO_ROOT / "models.toml").resolve())
+
+    # Isolated cwd without models.toml and CLINICALGPT_MODELS_MANIFEST unset
+    work_dir, prefix, log_path, env = _setup_bootstrap_verify_stubs(tmp_path, "mock_isolated")
+    res = _run_bootstrap(
+        ["--mode", "mock", "--prefix", str(prefix), "--init-env", "--verify"],
+        cwd=work_dir,
+        env=env,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "CLINICALGPT_EXECUTION_MODE=mock" in (work_dir / ".env").read_text(encoding="utf-8")
+    calls = _read_cli_calls(log_path)
+    assert calls == [
+        {
+            "mode": "mock",
+            "argv": ["doctor", "--no-check-endpoints", "--manifest", expected_manifest],
+        },
+        {"mode": "mock", "argv": ["smoke"]},
+    ]
+
+    # Precedence: local ./models.toml in cwd suppresses --manifest
+    work_local, prefix_local, log_local, env_local = _setup_bootstrap_verify_stubs(
+        tmp_path, "local_manifest"
+    )
+    (work_local / "models.toml").write_text("schema_version = 1\n", encoding="utf-8")
+    res_local = _run_bootstrap(
+        ["--mode", "mock", "--prefix", str(prefix_local), "--verify"],
+        cwd=work_local,
+        env=env_local,
+    )
+    assert res_local.returncode == 0, res_local.stderr
+    assert _read_cli_calls(log_local) == [
+        {"mode": "mock", "argv": ["doctor", "--no-check-endpoints"]},
+        {"mode": "mock", "argv": ["smoke"]},
+    ]
+
+
+@pytest.mark.parametrize("manifest_override", ["", "/custom/models.toml"])
+def test_bootstrap_verify_respects_explicit_manifest_env_override(
+    tmp_path: Path, manifest_override: str
+) -> None:
+    work_dir, prefix, log_path, env = _setup_bootstrap_verify_stubs(tmp_path, "env_override")
+    env["CLINICALGPT_MODELS_MANIFEST"] = manifest_override
+    res = _run_bootstrap(
+        ["--mode", "mock", "--prefix", str(prefix), "--verify"],
+        cwd=work_dir,
+        env=env,
+    )
+    assert res.returncode == 0, res.stderr
+    assert _read_cli_calls(log_path) == [
+        {"mode": "mock", "argv": ["doctor", "--no-check-endpoints"]},
+        {"mode": "mock", "argv": ["smoke"]},
+    ]
+
+
+def test_bootstrap_verify_wheel_dev_and_dry_run_modes(tmp_path: Path) -> None:
+    expected_manifest = str((REPO_ROOT / "models.toml").resolve())
+
+    # Wheel mode: never appends --manifest and does not force mock on doctor
+    work_w, prefix_w, log_w, env_w = _setup_bootstrap_verify_stubs(tmp_path, "wheel_mode")
+    wheel_file = work_w / "clinicalgpt-2.0.0-py3-none-any.whl"
+    wheel_file.write_bytes(b"wheel")
+    res_w = _run_bootstrap(
+        ["--mode", "wheel", "--wheel", str(wheel_file), "--prefix", str(prefix_w), "--verify"],
+        cwd=work_w,
+        env=env_w,
+    )
+    assert res_w.returncode == 0, res_w.stderr
+    assert _read_cli_calls(log_w) == [
+        {"mode": None, "argv": ["doctor", "--no-check-endpoints"]},
+        {"mode": "mock", "argv": ["smoke"]},
+    ]
+
+    # Dev mode: appends --manifest outside repo, does not force mock on doctor
+    work_d, prefix_d, log_d, env_d = _setup_bootstrap_verify_stubs(tmp_path, "dev_mode")
+    res_d = _run_bootstrap(
+        ["--mode", "dev", "--prefix", str(prefix_d), "--verify"],
+        cwd=work_d,
+        env=env_d,
+    )
+    assert res_d.returncode == 0, res_d.stderr
+    assert _read_cli_calls(log_d) == [
+        {"mode": None, "argv": ["doctor", "--no-check-endpoints", "--manifest", expected_manifest]},
+        {"mode": "mock", "argv": ["smoke"]},
+    ]
+
+    # Dry-run in isolated cwd prints mock doctor --manifest and smoke without running stub
+    work_dry, prefix_dry, log_dry, env_dry = _setup_bootstrap_verify_stubs(tmp_path, "dry_run")
+    res_dry = _run_bootstrap(
+        ["--mode", "mock", "--prefix", str(prefix_dry), "--verify", "--dry-run"],
+        cwd=work_dry,
+        env=env_dry,
+    )
+    assert res_dry.returncode == 0, res_dry.stderr
+    assert "CLINICALGPT_EXECUTION_MODE=mock" in res_dry.stdout
+    assert "doctor --no-check-endpoints --manifest" in res_dry.stdout
+    assert "smoke" in res_dry.stdout
+    assert not log_dry.exists()
