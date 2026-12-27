@@ -295,6 +295,32 @@ docker compose --profile local-gpu up --build
 
 Ensure mounted host paths for `clinicalgpt_lancedb` (and optional `clinicalgpt_data`) are writable by UID/GID `65532`.
 
+## Packaging, Bootstrap & Distribution
+
+ClinicalGPT separates **production/runtime** ([`pyproject.toml`](pyproject.toml), [`Dockerfile`](Dockerfile)), **development** ([`.devcontainer/`](.devcontainer/devcontainer.json), [`compose.dev.yml`](compose.dev.yml)), **QA/release staging** ([`scripts/package-release.py`](scripts/package-release.py), [`.github/workflows/release-package.yml`](.github/workflows/release-package.yml)), and **sanitized AI agent templates** ([`.agents/templates/`](.agents/templates/README.md)).
+
+- **Single-command bootstrap & uninstall:**
+
+```bash
+# Dev environment (locked deps + dev extra, initializes .env if absent, runs doctor + mock smoke)
+bash scripts/bootstrap.sh --mode dev --init-env --verify
+
+# Isolated wheel install & safe uninstall (preserves .env, data/, lancedb_data/, HF cache)
+bash scripts/bootstrap.sh --mode wheel --prefix .venv-dist --verify
+bash scripts/bootstrap.sh --prefix .venv-dist --uninstall
+```
+
+- **Local release bundle, CycloneDX 1.5 SBOMs & clean-env wheel smoke:**
+
+```bash
+uv run --no-sync python scripts/package-release.py --out-dir dist/release --smoke-wheel
+(cd dist/release && sha256sum -c SHA256SUMS)
+```
+
+- **Interactive dev container (`compose.dev.yml`):** `docker compose -f compose.dev.yml up -d --build` (or open in VS Code Dev Containers via [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json)).
+
+External model weights (including gated Google HAI-DEF checkpoints), `HF_TOKEN`, OIDC IdP credentials, container engines, and GPU drivers are never bundled. See the [packaging and distribution guide](docs/packaging-and-distribution.md) and [AI agent setup guide](docs/ai-agent-setup.md).
+
 ## Privacy and history
 
 - **Loopback default and fail-closed networking:** `clinicalgpt serve` binds `127.0.0.1:8000` with `local_loopback` authentication. Non-loopback binds refuse to start unless `CLINICALGPT_AUTH_MODE=oidc` is configured (Authorization Code + PKCE `S256`, JWKS signature verification, `reader` / `uploader` / `admin` RBAC, CSRF tokens and `HttpOnly; Secure; SameSite=Strict` cookies). `CLINICALGPT_DEBUG=true` is rejected on non-loopback hosts.
@@ -388,6 +414,8 @@ uv run --no-sync python scripts/check-browser.py --live-local
 
 - [Architecture](docs/architecture.md) — component flow, package layout, document and retrieval pipeline
 - [Deployment modes](docs/deployment-modes.md) — Modes A/B/C, model profiles, OIDC setup and hardened containers
+- [Packaging and distribution](docs/packaging-and-distribution.md) — layered packaging, single-command bootstrap, wheel/SBOM/checksum staging, update and uninstall
+- [AI agent setup](docs/ai-agent-setup.md) — sanitized MCP/skill templates, `.gitar/`/Copilot/Graphify rules and secret-hygiene boundaries
 - [Security model](docs/security-model.md) — threat posture, cryptography, CSP, egress controls and Trivy baseline
 - [Clinical safety](docs/clinical-safety.md) — intended use, red-flag handling, citation checks and OCR verification warnings
 - [Original project presentation shortcut](mastersDegree-finalYearProject.pptx.url)

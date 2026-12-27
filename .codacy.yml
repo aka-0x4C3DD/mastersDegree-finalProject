@@ -8,6 +8,8 @@ engines:
     enabled: true
     exclude_paths:
       - "tests/**"
+      - ".venv-dist/**"
+      - "dist/**"
   lizard:
     enabled: true
     exclude_paths:
@@ -17,4 +19,6 @@ exclude_paths:
   - "graphify-out/**"
   - ".qlty/**"
   - ".venv/**"
+  - ".venv-dist/**"
+  - "dist/**"
   - ".codacy/**"

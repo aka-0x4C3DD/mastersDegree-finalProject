@@ -3,6 +3,7 @@
 .github
 .gitignore
 .venv
+.venv-dist
 venv
 __pycache__
 *.py[cod]
@@ -38,11 +39,16 @@ data/
 *.pt
 
 # Non-runtime directories & legacy trees
+.agents/
+.devcontainer/
+.gitar/
 tests/
 docs/
 scripts/
 server/
 utils/
+dist/
 Dockerfile
 docker-compose.yml
+compose.dev.yml
 .dockerignore

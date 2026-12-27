@@ -333,3 +333,40 @@ def test_manifest_rejects_repository_paths_and_unknown_profiles(tmp_path: Path) 
     )
     with pytest.raises(ValueError, match="default_profile"):
         load_models_manifest(copy)
+
+
+def test_load_models_manifest_bundled_fallback_and_explicit_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import clinicalgpt.config.defaults as defaults_mod
+
+    bundled = tmp_path / "_models.toml"
+    bundled.write_text((REPO_ROOT / "models.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(defaults_mod, "_BUNDLED_MODELS_MANIFEST", bundled)
+
+    # Empty working dir without models.toml activates bundled fallback for default path
+    empty_cwd = tmp_path / "empty_cwd"
+    empty_cwd.mkdir()
+    monkeypatch.chdir(empty_cwd)
+    loaded = load_models_manifest()
+    assert loaded.default_profile == "local_8_16gb_haidef"
+
+    # Explicit missing path MUST still raise FileNotFoundError even when bundled fallback exists
+    with pytest.raises(FileNotFoundError):
+        load_models_manifest(tmp_path / "explicit_missing.toml")
+
+    # Missing bundled fallback with no local models.toml raises FileNotFoundError
+    monkeypatch.setattr(defaults_mod, "_BUNDLED_MODELS_MANIFEST", tmp_path / "no_bundled.toml")
+    with pytest.raises(FileNotFoundError):
+        load_models_manifest()
+
+    # Local models.toml in CWD takes precedence over bundled fallback
+    local_manifest = empty_cwd / "models.toml"
+    local_manifest.write_text(
+        (REPO_ROOT / "models.toml")
+        .read_text(encoding="utf-8")
+        .replace('verified_at = "2026-12-21"', 'verified_at = "2099-01-01"'),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(defaults_mod, "_BUNDLED_MODELS_MANIFEST", bundled)
+    assert load_models_manifest().verified_at == "2099-01-01"

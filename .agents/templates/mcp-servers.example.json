@@ -1,0 +1,35 @@
+{
+  "mcpServers": {
+    "graphify-local": {
+      "command": "graphify",
+      "args": ["mcp", "--project", "${WORKSPACE_ROOT}"],
+      "env": {},
+      "description": "Local AST-only knowledge graph queries over graphify-out/graph.json (zero external API cost)."
+    },
+    "sonarqube": {
+      "command": "sonar",
+      "args": ["mcp"],
+      "env": {
+        "SONARQUBE_TOKEN": "${SONARQUBE_TOKEN}",
+        "SONARQUBE_ORG": "${SONARQUBE_ORG}"
+      },
+      "description": "Optional SonarQube Cloud / CLI integration matching .sonarcloud.properties."
+    },
+    "aikido": {
+      "command": "npx",
+      "args": ["-y", "@aikidosec/mcp"],
+      "env": {
+        "AIKIDO_API_KEY": "${AIKIDO_API_KEY}"
+      },
+      "description": "Optional Aikido Security SAST and dependency scanning aligned with .aikido."
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "description": "Optional GitHub API integration for PRs, issues, and check-runs on main-alt."
+    }
+  }
+}

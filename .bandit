@@ -1,2 +1,2 @@
 [bandit]
-exclude = tests,*/tests/*,.venv,*/.venv/*,graphify-out,*/graphify-out/*,.qlty,*/.qlty/*,src/clinicalgpt/static/vendor,*/src/clinicalgpt/static/vendor/*
+exclude = tests,*/tests/*,.venv,*/.venv/*,.venv-dist,*/.venv-dist/*,dist,*/dist/*,graphify-out,*/graphify-out/*,.qlty,*/.qlty/*,src/clinicalgpt/static/vendor,*/src/clinicalgpt/static/vendor/*

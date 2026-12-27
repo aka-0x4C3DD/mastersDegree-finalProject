@@ -75,6 +75,9 @@ clinicalgpt = "clinicalgpt.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/clinicalgpt"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"models.toml" = "clinicalgpt/_models.toml"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100

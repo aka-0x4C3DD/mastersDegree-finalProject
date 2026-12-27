@@ -5,6 +5,8 @@ export default [
       "graphify-out/**",
       ".qlty/**",
       ".venv/**",
+      ".venv-dist/**",
+      "dist/**",
       "eslint.config.mjs",
     ],
   },

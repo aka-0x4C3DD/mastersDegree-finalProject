@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "project": "ClinicalGPT",
+  "targetBranch": "main-alt",
+  "instructions": [
+    "AGENTS.md",
+    ".agents/rules/graphify.md",
+    ".gitar/review/clinicalgpt-invariants.md",
+    ".gitar/rules/security-and-ci-verification.md",
+    ".github/copilot-instructions.md"
+  ],
+  "recommendedSkills": [
+    {
+      "id": "python-fastapi-development",
+      "purpose": "Type-safe FastAPI routes, Pydantic v2 schemas, and async service patterns under strict mypy."
+    },
+    {
+      "id": "differential-review",
+      "purpose": "Security-focused diff review for SSRF egress, OIDC/PKCE, CSRF, crypto, and upload validation."
+    },
+    {
+      "id": "code-reviewer",
+      "purpose": "General code quality, maintainability, and complexity <= 10 verification."
+    },
+    {
+      "id": "sast-scanning",
+      "purpose": "Static security verification via Bandit, Semgrep, Gitleaks, Aikido, and SonarQube."
+    },
+    {
+      "id": "dependency-and-runtime-hygiene",
+      "purpose": "Python 3.15 SSOT parity, SHA-pinned GitHub Actions, digest-pinned Dockerfiles, and drift checks."
+    }
+  ]
+}

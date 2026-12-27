@@ -1,0 +1,32 @@
+{
+  "name": "ClinicalGPT Dev",
+  "build": {
+    "dockerfile": "Dockerfile.dev",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "mounts": [
+    "source=clinicalgpt_dev_venv,target=/workspace/.venv,type=volume"
+  ],
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "TMPDIR": "/tmp",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "postCreateCommand": "uv sync --frozen --extra dev",
+  "forwardPorts": [8000],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "ms-python.mypy-type-checker"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/workspace/.venv/bin/python",
+        "python.testing.pytestEnabled": true
+      }
+    }
+  }
+}

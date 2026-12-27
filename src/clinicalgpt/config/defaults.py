@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DEFAULT_MODELS_MANIFEST = Path("models.toml")
 DEFAULT_MODEL_PROFILE = "local_8_16gb_haidef"
+_BUNDLED_MODELS_MANIFEST = Path(__file__).resolve().parent.parent / "_models.toml"
 
 DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
 
@@ -131,8 +132,14 @@ class ModelsManifest(BaseModel):
 
 
 def load_models_manifest(path: Path | str = DEFAULT_MODELS_MANIFEST) -> ModelsManifest:
-    """Load and strictly validate models.toml from disk."""
+    """Load and strictly validate models.toml from disk or bundled wheel fallback."""
     manifest_path = Path(path)
+    if (
+        not manifest_path.is_file()
+        and manifest_path == DEFAULT_MODELS_MANIFEST
+        and _BUNDLED_MODELS_MANIFEST.is_file()
+    ):
+        manifest_path = _BUNDLED_MODELS_MANIFEST
     with manifest_path.open("rb") as fh:
         raw = tomllib.load(fh)
     manifest = ModelsManifest.model_validate(raw)

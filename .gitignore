@@ -1,5 +1,6 @@
 # Python virtual environments
 .venv/
+.venv-dist/
 venv/
 env/
 ENV/

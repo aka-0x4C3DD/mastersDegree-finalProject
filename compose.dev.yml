@@ -1,0 +1,39 @@
+# Interactive development and QA workspace container for ClinicalGPT (branch: main-alt)
+#
+# Start workspace:
+#   docker compose -f compose.dev.yml up -d --build
+#   docker compose -f compose.dev.yml exec clinicalgpt-dev uv sync --frozen --extra dev
+#   docker compose -f compose.dev.yml exec clinicalgpt-dev pytest
+#
+# Running the API inside this container:
+# - Loopback-only (`clinicalgpt serve` on 127.0.0.1:8000) works in mock/local mode for in-container checks.
+# - Publishing port 8000 across Docker/Podman host NAT (`--host 0.0.0.0`) fails closed unless
+#   CLINICALGPT_AUTH_MODE=oidc and CLINICALGPT_OIDC_* are configured, matching production docker-compose.yml.
+
+services:
+  clinicalgpt-dev:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile.dev
+    image: clinicalgpt-dev:local
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+    user: "1000:1000"
+    volumes:
+      - ".:/workspace:rw"
+      - "clinicalgpt_dev_venv:/workspace/.venv:rw"
+    tmpfs:
+      - "/tmp:size=256m,nosuid,nodev,mode=1777"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      TMPDIR: "/tmp"
+      PYTHONDONTWRITEBYTECODE: "1"
+      CLINICALGPT_EXECUTION_MODE: "${CLINICALGPT_EXECUTION_MODE:-mock}"
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  clinicalgpt_dev_venv:

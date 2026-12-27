@@ -6,6 +6,8 @@ exclude:
     - graphify-out/
     - .qlty/
     - .venv/
+    - .venv-dist/
+    - dist/
     - .sonar-config.json
 
 autofix:
