@@ -203,6 +203,29 @@ class LocalDocumentOCRProvider:
         except Exception as exc:
             raise ProviderNotReadyError("Local VLM OCR failed") from exc
 
+    async def _process_single_pdf_page(
+        self,
+        pdf_bytes: bytes,
+        page_number: int,
+        text: str,
+        *,
+        dpi: int = 150,
+    ) -> OCRPageResult:
+        """Process one PDF page using fast text extraction or lazy VLM OCR fallback."""
+        if len(text) >= self._min_text_chars:
+            return OCRPageResult(page_number=page_number, text=text, ocr_used=False, warnings=[])
+        if is_local_torch_installed():
+            png_bytes = await asyncio.to_thread(
+                render_pdf_page_png, pdf_bytes, page_number, dpi=dpi
+            )
+            return await self.ocr_image(png_bytes, page_number=page_number)
+        return OCRPageResult(
+            page_number=page_number,
+            text=text,
+            ocr_used=False,
+            warnings=["Scanned/low-text page requires optional [local-torch] extra for VLM OCR."],
+        )
+
     async def extract_pdf(
         self,
         pdf_bytes: bytes,
@@ -219,45 +242,17 @@ class LocalDocumentOCRProvider:
             from clinicalgpt.security.uploads import UploadValidationError
 
             raise UploadValidationError(str(exc)) from exc
-        results: list[OCRPageResult] = []
         trunc_warning = (
             f"PDF truncated to first {max_pages} of {total_pages} pages."
             if total_pages > max_pages
             else None
         )
+        results: list[OCRPageResult] = []
         for page_number, text in fast_pages:
-            if len(text) >= self._min_text_chars:
-                warnings = [trunc_warning] if trunc_warning and page_number == 1 else []
-                results.append(
-                    OCRPageResult(
-                        page_number=page_number,
-                        text=text,
-                        ocr_used=False,
-                        warnings=warnings,
-                    )
-                )
-            elif is_local_torch_installed():
-                png_bytes = await asyncio.to_thread(
-                    render_pdf_page_png, pdf_bytes, page_number, dpi=dpi
-                )
-                page_result = await self.ocr_image(png_bytes, page_number=page_number)
-                if trunc_warning and page_number == 1:
-                    page_result.warnings.append(trunc_warning)
-                results.append(page_result)
-            else:
-                warnings = [
-                    "Scanned/low-text page requires optional [local-torch] extra for VLM OCR."
-                ]
-                if trunc_warning and page_number == 1:
-                    warnings.append(trunc_warning)
-                results.append(
-                    OCRPageResult(
-                        page_number=page_number,
-                        text=text,
-                        ocr_used=False,
-                        warnings=warnings,
-                    )
-                )
+            page_result = await self._process_single_pdf_page(pdf_bytes, page_number, text, dpi=dpi)
+            if trunc_warning and page_number == 1:
+                page_result.warnings.append(trunc_warning)
+            results.append(page_result)
         return results
 
     async def health(self) -> ProviderHealth:

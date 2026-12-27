@@ -58,35 +58,51 @@ def generate_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
+def _extract_issuer_parts(issuer_url: str) -> tuple[str, str]:
+    """Extract normalized (scheme, host) from an issuer URL or raise OIDCError."""
+    parts = urlsplit(issuer_url.strip())
+    if not parts.hostname or parts.username is not None or parts.password is not None:
+        raise OIDCError("Invalid OIDC issuer URL")
+    return parts.scheme.lower(), parts.hostname.lower().rstrip(".")
+
+
+def _is_loopback_dev_issuer(
+    scheme: str,
+    host: str,
+    *,
+    allow_insecure_loopback_http: bool,
+) -> bool:
+    """Return True when loopback http:// is explicitly permitted for local OIDC testing."""
+    return allow_insecure_loopback_http and scheme == "http" and is_loopback_host(host)
+
+
 def _validate_issuer_host(issuer_url: str, *, allow_insecure_loopback_http: bool) -> str:
     """Validate the OIDC issuer scheme and host and return the normalized hostname."""
-    parts = urlsplit(issuer_url.strip())
-    scheme = parts.scheme.lower()
-    host = (parts.hostname or "").lower().rstrip(".")
-    if not host or parts.username is not None or parts.password is not None:
-        raise OIDCError("Invalid OIDC issuer URL")
-    if scheme == "https":
-        return host
-    if allow_insecure_loopback_http and scheme == "http" and is_loopback_host(host):
+    scheme, host = _extract_issuer_parts(issuer_url)
+    if scheme == "https" or _is_loopback_dev_issuer(
+        scheme, host, allow_insecure_loopback_http=allow_insecure_loopback_http
+    ):
         return host
     raise OIDCError("OIDC issuer URL must use https:// (or loopback http:// in explicit dev mode)")
 
 
+def _iter_role_tokens(raw_roles: object) -> list[str]:
+    """Extract raw string role tokens from a list or delimited string claim value."""
+    if isinstance(raw_roles, list):
+        return [item for item in raw_roles if isinstance(item, str)]
+    if isinstance(raw_roles, str):
+        return raw_roles.replace(",", " ").split()
+    return []
+
+
 def _map_roles(claims: dict[str, object], config: OIDCConfig) -> frozenset[Role]:
     """Map configured ID token role claims onto valid application Role values."""
-    raw_roles = claims.get(config.roles_claim)
-    roles: set[Role] = set()
     valid_map = {r.value: r for r in Role}
-
-    if isinstance(raw_roles, list):
-        for item in raw_roles:
-            if isinstance(item, str) and item.lower() in valid_map:
-                roles.add(valid_map[item.lower()])
-    elif isinstance(raw_roles, str):
-        for token in raw_roles.replace(",", " ").split():
-            if token.lower() in valid_map:
-                roles.add(valid_map[token.lower()])
-
+    roles = {
+        valid_map[token.lower()]
+        for token in _iter_role_tokens(claims.get(config.roles_claim))
+        if token.lower() in valid_map
+    }
     if not roles:
         roles.add(Role(config.default_role))
     return frozenset(roles)
@@ -262,14 +278,8 @@ class OIDCClient:
                 raise OIDCError("Invalid or expired OAuth2 state")
             return self._pending.pop(matched_key)
 
-    async def exchange_code(
-        self,
-        *,
-        code: str,
-        code_verifier: str,
-    ) -> dict[str, object]:
-        """Exchange authorization code + PKCE verifier at token endpoint."""
-        discovery = await self.discover()
+    def _build_token_form_data(self, *, code: str, code_verifier: str) -> dict[str, str]:
+        """Build OAuth2 authorization_code form payload including optional client_secret."""
         form_data: dict[str, str] = {
             "grant_type": "authorization_code",
             "code": code,
@@ -281,11 +291,18 @@ class OIDCClient:
             secret = self._config.client_secret.get_secret_value()
             if secret:
                 form_data["client_secret"] = secret
+        return form_data
 
-        self._validate_endpoint_host(discovery.token_endpoint)
+    async def _post_token_request(
+        self,
+        token_endpoint: str,
+        form_data: dict[str, str],
+    ) -> httpx.Response:
+        """Validate token endpoint egress pinning and execute the HTTP POST exchange."""
+        self._validate_endpoint_host(token_endpoint)
         try:
             _, target_url, pin_headers, extensions = await self._egress.prepare_target(
-                discovery.token_endpoint
+                token_endpoint
             )
         except EgressError as exc:
             raise OIDCError("Token endpoint blocked by egress policy") from exc
@@ -300,6 +317,18 @@ class OIDCClient:
             raise OIDCError(f"Token endpoint request failed: {type(exc).__name__}") from exc
         if not resp.is_success:
             raise OIDCError(f"Token endpoint returned HTTP {resp.status_code}")
+        return resp
+
+    async def exchange_code(
+        self,
+        *,
+        code: str,
+        code_verifier: str,
+    ) -> dict[str, object]:
+        """Exchange authorization code + PKCE verifier at token endpoint."""
+        discovery = await self.discover()
+        form_data = self._build_token_form_data(code=code, code_verifier=code_verifier)
+        resp = await self._post_token_request(discovery.token_endpoint, form_data)
         try:
             payload = resp.json()
         except ValueError as exc:

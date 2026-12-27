@@ -126,6 +126,38 @@ def _validate_image(data: bytes, max_pixels: int) -> tuple[int, int]:
         raise UploadValidationError("Uploaded image could not be verified") from exc
 
 
+def _is_unsafe_zip_member_name(name: str) -> bool:
+    """Return True when a ZIP entry name contains absolute paths, backslashes, or '..'."""
+    return name.startswith(("/", "\\")) or "\\" in name or ".." in PurePosixPath(name).parts
+
+
+def _has_expected_office_structure(names: list[str], required_prefix: str) -> bool:
+    """Return True when ZIP entries include [Content_Types].xml and the Office prefix."""
+    return "[Content_Types].xml" in names and any(n.startswith(required_prefix) for n in names)
+
+
+def _verify_office_zip_size(infos: list[zipfile.ZipInfo], max_uncompressed_bytes: int) -> None:
+    """Reject Office archives whose total uncompressed payload exceeds the cap."""
+    if sum(info.file_size for info in infos) > max_uncompressed_bytes:
+        raise UploadValidationError("Office archive uncompressed size exceeds safety limit")
+
+
+def _verify_office_zip_members(
+    infos: list[zipfile.ZipInfo],
+    *,
+    ext: str,
+    required_prefix: str,
+    max_uncompressed_bytes: int,
+) -> None:
+    """Validate Office ZIP entry paths, required structure markers, and uncompressed size."""
+    names = [info.filename for info in infos]
+    if any(_is_unsafe_zip_member_name(name) for name in names):
+        raise UploadValidationError("Office archive contains unsafe member path")
+    if not _has_expected_office_structure(names, required_prefix):
+        raise UploadValidationError(f"Archive structure does not match {ext}")
+    _verify_office_zip_size(infos, max_uncompressed_bytes)
+
+
 def _validate_office_zip(
     data: bytes,
     ext: str,
@@ -142,19 +174,12 @@ def _validate_office_zip(
             infos = zf.infolist()
             if len(infos) > max_entries:
                 raise UploadValidationError("Office archive entry count exceeds safety limit")
-            names = [info.filename for info in infos]
-            if any(
-                name.startswith(("/", "\\")) or "\\" in name or ".." in PurePosixPath(name).parts
-                for name in names
-            ):
-                raise UploadValidationError("Office archive contains unsafe member path")
-            if "[Content_Types].xml" not in names or not any(
-                n.startswith(required_prefix) for n in names
-            ):
-                raise UploadValidationError(f"Archive structure does not match {ext}")
-            total_uncompressed = sum(info.file_size for info in infos)
-            if total_uncompressed > max_uncompressed_bytes:
-                raise UploadValidationError("Office archive uncompressed size exceeds safety limit")
+            _verify_office_zip_members(
+                infos,
+                ext=ext,
+                required_prefix=required_prefix,
+                max_uncompressed_bytes=max_uncompressed_bytes,
+            )
     except zipfile.BadZipFile as exc:
         raise UploadValidationError("Corrupted Office archive") from exc
 

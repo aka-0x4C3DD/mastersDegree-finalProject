@@ -84,6 +84,16 @@ def _citation_id(value: str) -> str:
     return pmid.group(1) if pmid else value
 
 
+def _build_allowed_citation_map(allowed_ids: Iterable[str]) -> dict[str, str]:
+    """Index allowed citation identifiers by normalized lowercase alias."""
+    return {_citation_id(cid.strip()).lower(): cid.strip() for cid in allowed_ids if cid.strip()}
+
+
+def _is_trackable_citation_id(raw_id: str) -> bool:
+    """Return True when raw_id uses a numeric or medical-namespace citation format."""
+    return raw_id.isdigit() or raw_id.upper().startswith(("PMID", "PMC", "DOI"))
+
+
 def verify_cited_ids(
     answer_text: str,
     allowed_ids: Iterable[str],
@@ -92,7 +102,7 @@ def verify_cited_ids(
 
     Returns (verified_ids, unverified_ids).
     """
-    allowed = {_citation_id(cid.strip()).lower(): cid.strip() for cid in allowed_ids if cid.strip()}
+    allowed = _build_allowed_citation_map(allowed_ids)
     verified: list[str] = []
     unverified: list[str] = []
     seen: set[str] = set()
@@ -105,7 +115,7 @@ def verify_cited_ids(
         seen.add(key)
         if key in allowed:
             verified.append(allowed[key])
-        elif raw_id.isdigit() or raw_id.upper().startswith(("PMID", "PMC", "DOI")):
+        elif _is_trackable_citation_id(raw_id):
             unverified.append(raw_id)
 
     return verified, unverified

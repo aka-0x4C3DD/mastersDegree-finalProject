@@ -25,6 +25,33 @@ def _require(condition: object, detail: object = "Browser check failed") -> None
         raise RuntimeError(str(detail))
 
 
+def _validate_chat_request_body(raw_body: object) -> dict[str, Any]:
+    """Validate serialized chat request JSON payload and default privacy flags."""
+    if not isinstance(raw_body, dict):
+        raise RuntimeError(f"Expected JSON object request body, got {type(raw_body).__name__}")
+    body: dict[str, Any] = raw_body
+    _require(
+        body["search_web"] is False and body["persist"] is False and body["stream"] is True,
+        f"Unexpected chat request flags: {body}",
+    )
+    return body
+
+
+def _validate_sse_stream_text(stream: str) -> None:
+    """Verify SSE event ordering and privacy-preserving payload flags."""
+    _require("event: delta" in stream, f"Missing delta event in SSE stream: {stream[:200]}")
+    _require("event: done" in stream, f"Missing done event in SSE stream: {stream[:200]}")
+    _require("event: error" not in stream, f"Unexpected error event in SSE stream: {stream[:200]}")
+    for line in stream.splitlines():
+        if not line.startswith("data:"):
+            continue
+        data = json.loads(line.removeprefix("data:"))
+        _require(
+            not data.get("search_keywords") and not data.get("persisted"),
+            f"Unexpected SSE event payload: {data}",
+        )
+
+
 async def send(page: Page, query: str) -> dict[str, Any]:
     """Submit a chat prompt via the UI and verify the SSE response invariants."""
     await page.locator("#user-input").fill(query)
@@ -35,26 +62,8 @@ async def send(page: Page, query: str) -> dict[str, Any]:
         response.ok and "text/event-stream" in response.headers["content-type"],
         f"Unexpected chat response status={response.status}",
     )
-    raw_body = response.request.post_data_json
-    if not isinstance(raw_body, dict):
-        raise RuntimeError(f"Expected JSON object request body, got {type(raw_body).__name__}")
-    body: dict[str, Any] = raw_body
-    _require(
-        body["search_web"] is False and body["persist"] is False and body["stream"] is True,
-        f"Unexpected chat request flags: {body}",
-    )
-    stream = await response.text()
-    _require(
-        "event: delta" in stream and "event: done" in stream and "event: error" not in stream,
-        f"Unexpected SSE stream: {stream[:200]}",
-    )
-    for line in stream.splitlines():
-        if line.startswith("data:"):
-            data = json.loads(line.removeprefix("data:"))
-            _require(
-                not data.get("search_keywords") and not data.get("persisted"),
-                f"Unexpected SSE event payload: {data}",
-            )
+    body = _validate_chat_request_body(response.request.post_data_json)
+    _validate_sse_stream_text(await response.text())
     await expect(page.locator("#status-message")).to_have_text("Ready")
     answer = page.locator(".ai-message .markdown-content").last
     await expect(answer).not_to_be_empty()
@@ -75,20 +84,8 @@ async def upload(page: Page) -> None:
     await expect(page.locator("#doc-context-bar")).to_contain_text("study.txt")
 
 
-async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | None) -> None:
-    """Run desktop and mobile UI, accessibility, history, upload, and storage checks."""
-    errors: list[str] = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on(
-        "request",
-        lambda request: (
-            None if request.url.startswith(origin + "/") else errors.append(request.url)
-        ),
-    )
-    await page.goto(origin)
-    await expect(page.locator("#status-message")).to_have_text("Ready")
-    await expect(page.locator("#web-search-check")).not_to_be_checked()
-    await expect(page.locator("#runtime-info")).to_contain_text("local_openai" if live else "mock")
+async def _verify_a11y_targets(page: Page) -> None:
+    """Verify visible interactive controls meet WCAG 24x24px target size and accessible name."""
     a11y_issues = await page.evaluate("""() => {
         const out = [];
         for (const el of document.querySelectorAll('button, a, input, textarea, select')) {
@@ -111,23 +108,10 @@ async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | No
         return out;
     }""")
     _require(not a11y_issues, a11y_issues)
-    if screenshot:
-        await page.evaluate("document.fonts.ready")
-        await page.screenshot(path=screenshot, animations="disabled")
 
-    # The UI keeps earlier turns visible even when it caps the API history at 40 messages.
-    turns = 2 if live else 22
-    for i in range(turns):
-        body = await send(page, f"Example {i + 1}. Define a red blood cell in five words.")
-        _require(
-            len(body["history"]) == min(2 * i, 40),
-            f"Unexpected history length for turn {i}: {len(body['history'])}",
-        )
-    await expect(page.locator(".user-message")).to_have_count(turns)
-    await expect(page.locator(".ai-message .markdown-content")).to_have_count(turns)
-    await page.locator("#new-chat-btn").click()
-    await expect(page.locator(".user-message")).to_have_count(0)
 
+async def _verify_mobile_and_storage(page: Page, errors: list[str]) -> None:
+    """Exercise mobile viewport upload, emergency flag, overflow, reload, and storage invariants."""
     await page.set_viewport_size({"width": 390, "height": 844})
     await upload(page)
     attached = await send(page, "Give just the study code.")
@@ -154,6 +138,41 @@ async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | No
         "Browser storage must remain empty",
     )
     _require(not errors, errors)
+
+
+async def exercise(page: Page, origin: str, *, live: bool, screenshot: Path | None) -> None:
+    """Run desktop and mobile UI, accessibility, history, upload, and storage checks."""
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "request",
+        lambda request: (
+            None if request.url.startswith(origin + "/") else errors.append(request.url)
+        ),
+    )
+    await page.goto(origin)
+    await expect(page.locator("#status-message")).to_have_text("Ready")
+    await expect(page.locator("#web-search-check")).not_to_be_checked()
+    await expect(page.locator("#runtime-info")).to_contain_text("local_openai" if live else "mock")
+    await _verify_a11y_targets(page)
+    if screenshot:
+        await page.evaluate("document.fonts.ready")
+        await page.screenshot(path=screenshot, animations="disabled")
+
+    # The UI keeps earlier turns visible even when it caps the API history at 40 messages.
+    turns = 2 if live else 22
+    for i in range(turns):
+        body = await send(page, f"Example {i + 1}. Define a red blood cell in five words.")
+        _require(
+            len(body["history"]) == min(2 * i, 40),
+            f"Unexpected history length for turn {i}: {len(body['history'])}",
+        )
+    await expect(page.locator(".user-message")).to_have_count(turns)
+    await expect(page.locator(".ai-message .markdown-content")).to_have_count(turns)
+    await page.locator("#new-chat-btn").click()
+    await expect(page.locator(".user-message")).to_have_count(0)
+
+    await _verify_mobile_and_storage(page, errors)
 
 
 async def main(*, live: bool, screenshot: Path | None) -> None:

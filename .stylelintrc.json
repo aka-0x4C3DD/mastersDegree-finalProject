@@ -1,0 +1,14 @@
+{
+  "ignoreFiles": [
+    "src/clinicalgpt/static/vendor/**"
+  ],
+  "rules": {
+    "block-no-empty": true,
+    "color-no-invalid-hex": true,
+    "declaration-block-no-duplicate-properties": true,
+    "no-duplicate-selectors": true,
+    "unit-no-unknown": true,
+    "property-no-unknown": true,
+    "selector-type-no-unknown": true
+  }
+}

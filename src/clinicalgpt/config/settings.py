@@ -290,8 +290,8 @@ def _apply_ncbi_env_fallback(retrieval: RetrievalConfig) -> RetrievalConfig:
     return retrieval
 
 
-def _enforce_fail_closed_posture(settings: Settings) -> None:
-    """Enforce fail-closed host, debug, OIDC, and encrypted persistence invariants."""
+def _enforce_bind_and_auth_posture(settings: Settings) -> None:
+    """Enforce loopback bind invariants and required OIDC settings."""
     loopback = is_loopback_host(settings.security.host)
     if settings.security.debug and not loopback:
         raise ValueError(f"Refusing debug=True on non-loopback host {settings.security.host!r}")
@@ -302,17 +302,28 @@ def _enforce_fail_closed_posture(settings: Settings) -> None:
         )
     if settings.auth_mode == AuthMode.OIDC and not settings.oidc.is_configured:
         raise ValueError("auth_mode='oidc' requires issuer_url, client_id, and redirect_uri")
-    if settings.chat_persistence.enabled:
-        if settings.auth_mode != AuthMode.OIDC:
-            raise ValueError(
-                "chat_persistence.enabled=True requires auth_mode='oidc' for per-user isolation"
-            )
-        keyring = settings.security.resolve_keyring_bytes()
-        if settings.security.master_key_id not in keyring:
-            raise ValueError(
-                f"chat_persistence.enabled=True requires valid 32-byte key for "
-                f"master_key_id={settings.security.master_key_id!r}"
-            )
+
+
+def _enforce_persistence_posture(settings: Settings) -> None:
+    """Require OIDC and a valid 32-byte active key when encrypted chat persistence is enabled."""
+    if not settings.chat_persistence.enabled:
+        return
+    if settings.auth_mode != AuthMode.OIDC:
+        raise ValueError(
+            "chat_persistence.enabled=True requires auth_mode='oidc' for per-user isolation"
+        )
+    keyring = settings.security.resolve_keyring_bytes()
+    if settings.security.master_key_id not in keyring:
+        raise ValueError(
+            f"chat_persistence.enabled=True requires valid 32-byte key for "
+            f"master_key_id={settings.security.master_key_id!r}"
+        )
+
+
+def _enforce_fail_closed_posture(settings: Settings) -> None:
+    """Enforce fail-closed host, debug, OIDC, and encrypted persistence invariants."""
+    _enforce_bind_and_auth_posture(settings)
+    _enforce_persistence_posture(settings)
 
 
 class Settings(BaseSettings):

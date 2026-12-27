@@ -90,6 +90,9 @@ max-complexity = 10
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S105", "S106", "S107", "S108", "S311"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["clinicalgpt", "conftest"]
+
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
@@ -125,3 +128,6 @@ markers = [
 
 [tool.bandit]
 exclude_dirs = ["tests", ".venv", "graphify-out", ".qlty"]
+
+[tool.pylint.main]
+ignore-paths = ["^src/clinicalgpt/static/vendor/.*$", "^\\.venv/.*$", "^graphify-out/.*$"]

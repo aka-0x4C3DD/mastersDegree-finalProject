@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from clinicalgpt.schemas.retrieval import RetrievedPassage, SourceType, parse_source_url
 from clinicalgpt.security.egress import SafeEgressClient
@@ -28,36 +29,52 @@ def _parse_pub_year(raw_value: object) -> int | None:
     return None
 
 
+def _clean_str(item: dict[str, Any], key: str, default: str = "") -> str:
+    """Return stripped string value for key, falling back to default when absent or empty."""
+    return str(item.get(key) or default).strip()
+
+
+def _extract_epmc_identifiers(
+    item: dict[str, Any],
+) -> tuple[str, str, str | None, str | None] | None:
+    """Extract normalized passage_id, raw_id, pmid, and doi from a Europe PMC mapping."""
+    raw_pmid = _clean_str(item, "pmid")
+    pmid = raw_pmid if _PMID_RE.fullmatch(raw_pmid) else None
+    raw_id = _clean_str(item, "id", pmid or "")
+    if not raw_id:
+        return None
+    passage_id = f"PMID:{pmid}" if pmid else f"EPMC:{raw_id}"[:128]
+    raw_doi = _clean_str(item, "doi")
+    doi = raw_doi[:256] if raw_doi else None
+    return passage_id, raw_id, pmid, doi
+
+
+def _build_epmc_url(item: dict[str, Any], raw_id: str, pmid: str | None) -> str:
+    """Build canonical PubMed or Europe PMC article URL for a search item."""
+    if pmid:
+        return f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+    source = _clean_str(item, "source", "MED")
+    return f"https://europepmc.org/article/{source}/{raw_id}"
+
+
 def _item_to_passage(item: object) -> RetrievedPassage | None:
     """Convert a Europe PMC result mapping into a RetrievedPassage, or None if invalid."""
     if not isinstance(item, dict):
         return None
-    title = str(item.get("title") or "").strip()
-    abstract = str(item.get("abstractText") or "").strip()
+    abstract = _clean_str(item, "abstractText")
     if not abstract:
         return None
-
-    raw_pmid = str(item.get("pmid") or "").strip()
-    pmid = raw_pmid if _PMID_RE.fullmatch(raw_pmid) else None
-    raw_id = str(item.get("id") or pmid or "").strip()
-    if not raw_id:
+    identifiers = _extract_epmc_identifiers(item)
+    if identifiers is None:
         return None
-
-    passage_id = f"PMID:{pmid}" if pmid else f"EPMC:{raw_id}"[:128]
-    raw_doi = str(item.get("doi") or "").strip()
-    doi = raw_doi[:256] if raw_doi else None
-    source = str(item.get("source") or "MED").strip()
-    url_str = (
-        f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-        if pmid
-        else f"https://europepmc.org/article/{source}/{raw_id}"
-    )
+    passage_id, raw_id, pmid, doi = identifiers
+    title = _clean_str(item, "title")
     return RetrievedPassage(
         id=passage_id,
         title=(title or passage_id)[:512],
         content=abstract[:20_000],
         source_type=SourceType.EUROPE_PMC,
-        url=parse_source_url(url_str),
+        url=parse_source_url(_build_epmc_url(item, raw_id, pmid)),
         pmid=pmid,
         doi=doi,
         published_year=_parse_pub_year(item.get("pubYear")),

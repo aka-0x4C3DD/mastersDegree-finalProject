@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -81,6 +82,40 @@ def redact_sensitive_text(text: str) -> str:
     return scrubbed
 
 
+def _sanitize_log_field(value: object) -> Any:
+    """Redact string or non-scalar log field values while keeping safe scalars intact."""
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return redact_sensitive_text(str(value))
+
+
+def _extract_allowlisted_fields(record: logging.LogRecord) -> dict[str, Any]:
+    """Extract and sanitize allowlisted extra fields present on a LogRecord."""
+    return {
+        key: _sanitize_log_field(getattr(record, key))
+        for key in ALLOWLISTED_LOG_FIELDS
+        if hasattr(record, key)
+    }
+
+
+def _redact_arg_value(value: object) -> object:
+    """Redact sensitive text inside string log arguments while leaving non-strings intact."""
+    return redact_sensitive_text(value) if isinstance(value, str) else value
+
+
+def _redact_log_args(
+    args: tuple[object, ...] | Mapping[str, object],
+) -> tuple[object, ...] | Mapping[str, object]:
+    """Redact string values inside dict or tuple log format arguments."""
+    if isinstance(args, dict):
+        return {k: _redact_arg_value(v) for k, v in args.items()}
+    if isinstance(args, tuple):
+        return tuple(_redact_arg_value(a) for a in args)
+    return args
+
+
 class RedactingJsonFormatter(logging.Formatter):
     """Formats log records as single-line JSON with allowlisted fields only."""
 
@@ -96,15 +131,7 @@ class RedactingJsonFormatter(logging.Formatter):
         if req_id:
             payload["request_id"] = req_id
 
-        for key in ALLOWLISTED_LOG_FIELDS:
-            if hasattr(record, key):
-                value = getattr(record, key)
-                if isinstance(value, str):
-                    payload[key] = redact_sensitive_text(value)
-                elif isinstance(value, (int, float, bool)) or value is None:
-                    payload[key] = value
-                else:
-                    payload[key] = redact_sensitive_text(str(value))
+        payload.update(_extract_allowlisted_fields(record))
 
         if record.exc_info and record.exc_info[0] is not None:
             # Log exception class name only; never dump raw exception strings that may contain PHI.
@@ -121,15 +148,7 @@ class PHIRedactionFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = redact_sensitive_text(record.msg)
         if record.args:
-            if isinstance(record.args, dict):
-                record.args = {
-                    k: redact_sensitive_text(v) if isinstance(v, str) else v
-                    for k, v in record.args.items()
-                }
-            elif isinstance(record.args, tuple):
-                record.args = tuple(
-                    redact_sensitive_text(a) if isinstance(a, str) else a for a in record.args
-                )
+            record.args = _redact_log_args(record.args)
         return True
 
 

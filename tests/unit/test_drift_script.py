@@ -28,13 +28,8 @@ def _make_mock_vendor_snippet() -> str:
     return text[start:end]
 
 
-def _run_drift_python(
-    tmp_path: Path,
-    *,
-    manifest_raw: str | None,
-    responses: dict[str, tuple[int, Any]],
-) -> subprocess.CompletedProcess[str]:
-    script_body = _make_mock_vendor_snippet()
+def _write_drift_repo_fixture(tmp_path: Path, manifest_raw: str | None) -> None:
+    """Create a minimal synthetic ClinicalGPT layout for drift-script tests."""
     (tmp_path / ".python-version").write_text("3.13\n", encoding="utf-8")
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nrequires-python = ">=3.12,<3.14"\n'
@@ -67,11 +62,16 @@ def _run_drift_python(
         encoding="utf-8",
     )
     (tmp_path / "models.toml").write_text("[profiles]\n", encoding="utf-8")
-
     if manifest_raw is not None:
         vdir = tmp_path / "src" / "clinicalgpt" / "static" / "vendor"
         vdir.mkdir(parents=True)
         (vdir / "vendor-manifest.json").write_text(manifest_raw, encoding="utf-8")
+
+
+def _start_drift_server(
+    responses: dict[str, tuple[int, Any]],
+) -> tuple[HTTPServer, threading.Thread, int]:
+    """Start a local loopback HTTP server returning canned JSON responses."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -83,13 +83,25 @@ def _run_drift_python(
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format: str, *args: object) -> None:
+        def log_message(self, *_args: object) -> None:
             return
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    return server, thread, port
+
+
+def _run_drift_python(
+    tmp_path: Path,
+    *,
+    manifest_raw: str | None,
+    responses: dict[str, tuple[int, Any]],
+) -> subprocess.CompletedProcess[str]:
+    script_body = _make_mock_vendor_snippet()
+    _write_drift_repo_fixture(tmp_path, manifest_raw)
+    server, thread, port = _start_drift_server(responses)
     try:
         # Redirect script's external URLs strictly to the local loopback test server.
         patched_body = (

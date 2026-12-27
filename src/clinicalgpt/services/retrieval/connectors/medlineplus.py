@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from defusedxml import ElementTree as DefusedET
 
@@ -22,6 +23,35 @@ _TAG_RE = re.compile(r"<[^>]+>")
 def _strip_inline_markup(raw: str) -> str:
     """Strip inline XML/HTML tags and normalize whitespace."""
     return " ".join(_TAG_RE.sub(" ", raw).split())
+
+
+def _extract_document_fields(doc: Any) -> dict[str, str]:
+    """Extract first non-empty cleaned value per content name from a MedlinePlus document."""
+    fields: dict[str, str] = {}
+    for content_el in doc.findall("./content"):
+        name = str(content_el.attrib.get("name", ""))
+        cleaned = _strip_inline_markup("".join(content_el.itertext()))
+        if name and cleaned and name not in fields:
+            fields[name] = cleaned
+    return fields
+
+
+def _document_to_passage(doc: Any) -> RetrievedPassage | None:
+    """Convert a MedlinePlus XML document element into a RetrievedPassage, or None."""
+    fields = _extract_document_fields(doc)
+    summary = fields.get("FullSummary") or fields.get("snippet") or ""
+    if not summary:
+        return None
+    url_attr = str(doc.attrib.get("url", "")).strip()
+    title = fields.get("title") or "MedlinePlus Health Topic"
+    digest = hashlib.sha256((url_attr or title).encode("utf-8")).hexdigest()[:12]
+    return RetrievedPassage(
+        id=f"MLP:{digest}",
+        title=title[:512],
+        content=summary[:20_000],
+        source_type=SourceType.MEDLINEPLUS,
+        url=parse_source_url(url_attr),
+    )
 
 
 class MedlinePlusConnector:
@@ -63,30 +93,5 @@ class MedlinePlusConnector:
             logger.warning("medlineplus_invalid_xml", extra={"provider": "medlineplus"})
             return []
 
-        passages: list[RetrievedPassage] = []
-        for doc in root.findall(".//document"):
-            url_attr = doc.attrib.get("url", "").strip()
-            fields: dict[str, str] = {}
-            for content_el in doc.findall("./content"):
-                name = content_el.attrib.get("name", "")
-                raw_text = "".join(content_el.itertext())
-                cleaned = _strip_inline_markup(raw_text)
-                if name and cleaned and name not in fields:
-                    fields[name] = cleaned
-
-            title = fields.get("title") or "MedlinePlus Health Topic"
-            summary = fields.get("FullSummary") or fields.get("snippet") or ""
-            if not summary:
-                continue
-
-            digest = hashlib.sha256((url_attr or title).encode("utf-8")).hexdigest()[:12]
-            passages.append(
-                RetrievedPassage(
-                    id=f"MLP:{digest}",
-                    title=title[:512],
-                    content=summary[:20_000],
-                    source_type=SourceType.MEDLINEPLUS,
-                    url=parse_source_url(url_attr),
-                )
-            )
-        return passages
+        passages = [_document_to_passage(doc) for doc in root.findall(".//document")]
+        return [passage for passage in passages if passage is not None]

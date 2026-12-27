@@ -143,45 +143,53 @@ def _origin_matches_allowlist(origin: str, allowed_origins: tuple[str, ...]) -> 
     return any(normalized == a.strip().lower().rstrip("/") for a in allowed_origins)
 
 
-def verify_csrf_and_origin(request: Request) -> None:
-    """Enforce Origin/Sec-Fetch-Site and double-submit CSRF validation on state changes."""
-    if request.method.upper() not in _STATE_CHANGING_METHODS:
-        return
-
-    settings = _get_settings_from_app(request)
+def _verify_request_origin(request: Request, allowed_origins: tuple[str, ...]) -> None:
+    """Verify Sec-Fetch-Site and Origin headers against allowed_origins."""
     sec_fetch_site = request.headers.get("sec-fetch-site", "").lower().strip()
     if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cross-site request blocked",
         )
-
     origin = request.headers.get("origin")
-    if origin and not _origin_matches_allowlist(origin, settings.security.allowed_origins):
+    if origin and not _origin_matches_allowlist(origin, allowed_origins):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Request Origin is not allowed",
         )
 
+
+def _verify_double_submit_csrf(request: Request, *, cookie_secure: bool) -> None:
+    """Verify authenticated session and matching double-submit CSRF header and cookie."""
+    session = get_optional_session(request)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+        )
+    header_token = request.headers.get(CSRF_HEADER_NAME, "")
+    cookie_token = request.cookies.get(csrf_cookie_name(secure=cookie_secure), "")
+    if (
+        not header_token
+        or not cookie_token
+        or not hmac.compare_digest(header_token, session.csrf_token)
+        or not hmac.compare_digest(cookie_token, session.csrf_token)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or missing CSRF token",
+        )
+
+
+def verify_csrf_and_origin(request: Request) -> None:
+    """Enforce Origin/Sec-Fetch-Site and double-submit CSRF validation on state changes."""
+    if request.method.upper() not in _STATE_CHANGING_METHODS:
+        return
+
+    settings = _get_settings_from_app(request)
+    _verify_request_origin(request, settings.security.allowed_origins)
     if settings.auth_mode == AuthMode.OIDC:
-        session = get_optional_session(request)
-        if session is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required",
-            )
-        header_token = request.headers.get(CSRF_HEADER_NAME, "")
-        cookie_token = request.cookies.get(csrf_cookie_name(secure=settings.oidc.cookie_secure), "")
-        if (
-            not header_token
-            or not cookie_token
-            or not hmac.compare_digest(header_token, session.csrf_token)
-            or not hmac.compare_digest(cookie_token, session.csrf_token)
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid or missing CSRF token",
-            )
+        _verify_double_submit_csrf(request, cookie_secure=settings.oidc.cookie_secure)
 
 
 def get_current_principal(request: Request) -> UserPrincipal:

@@ -265,6 +265,38 @@ class _OwnedResources:
     stores: tuple[SessionStore, ChatStore]
 
 
+@dataclass(frozen=True)
+class _RuntimeOverrides:
+    """Caller-supplied dependency overrides passed to create_app."""
+
+    providers: ProviderRegistry | None = None
+    session_store: SessionStore | None = None
+    chat_store: ChatStore | None = None
+    oidc_client: OIDCClient | None = None
+    retrieval_service: RetrievalService | None = None
+
+
+@dataclass(frozen=True)
+class _RuntimeDependencies:
+    """Resolved core runtime dependencies and shutdown ownership tracking."""
+
+    providers: ProviderRegistry
+    session_store: SessionStore
+    chat_store: ChatStore
+    oidc_client: OIDCClient | None
+    retrieval_service: RetrievalService
+    owned: _OwnedResources
+
+
+@dataclass(frozen=True)
+class _AppServices:
+    """Application-layer services wired onto FastAPI app.state."""
+
+    term_service: TermService
+    document_service: DocumentService
+    chat_service: ChatService
+
+
 def _resolve_stores(
     settings: Settings,
     session_store: SessionStore | None,
@@ -387,6 +419,85 @@ def _configure_middlewares_and_routes(
     _mount_static_frontend(app, static_dir)
 
 
+def _build_runtime_dependencies(
+    settings: Settings,
+    overrides: _RuntimeOverrides,
+) -> _RuntimeDependencies:
+    """Resolve providers, stores, OIDC client, retrieval service, and ownership."""
+    active_providers = overrides.providers or build_provider_registry(settings)
+    active_session_store, active_chat_store = _resolve_stores(
+        settings, overrides.session_store, overrides.chat_store
+    )
+    active_oidc = _build_oidc_client(settings, overrides.oidc_client)
+    egress_client = (
+        _build_egress_client(settings)
+        if overrides.retrieval_service is None and settings.execution_mode != ExecutionMode.MOCK
+        else None
+    )
+    active_retrieval = overrides.retrieval_service or _build_retrieval_service(
+        settings, active_providers, egress_client
+    )
+    owned = _OwnedResources(
+        providers=active_providers if overrides.providers is None else None,
+        egress=egress_client,
+        oidc=active_oidc if overrides.oidc_client is None else None,
+        stores=(active_session_store, active_chat_store),
+    )
+    return _RuntimeDependencies(
+        providers=active_providers,
+        session_store=active_session_store,
+        chat_store=active_chat_store,
+        oidc_client=active_oidc,
+        retrieval_service=active_retrieval,
+        owned=owned,
+    )
+
+
+def _build_app_services(settings: Settings, deps: _RuntimeDependencies) -> _AppServices:
+    """Construct domain services wired onto app.state."""
+    term_service = TermService(deps.providers.bioner)
+    is_remote_mode = not deps.providers.phi_safe_local
+    document_service = DocumentService(
+        upload_config=settings.upload,
+        ocr_provider=deps.providers.ocr,
+        vision_provider=deps.providers.vision,
+        term_service=term_service,
+        is_remote_mode=is_remote_mode,
+    )
+    chat_service = ChatService(
+        llm=deps.providers.llm,
+        retrieval_service=deps.retrieval_service,
+        term_service=term_service,
+        chat_store=deps.chat_store,
+        persistence_config=settings.chat_persistence,
+        is_remote_mode=is_remote_mode,
+        search_web_default=settings.retrieval.search_web_default,
+    )
+    return _AppServices(
+        term_service=term_service,
+        document_service=document_service,
+        chat_service=chat_service,
+    )
+
+
+def _attach_app_state(
+    app: FastAPI,
+    settings: Settings,
+    deps: _RuntimeDependencies,
+    services: _AppServices,
+) -> None:
+    """Bind resolved settings, dependencies, and services onto app.state."""
+    app.state.settings = settings
+    app.state.providers = deps.providers
+    app.state.session_store = deps.session_store
+    app.state.chat_store = deps.chat_store
+    app.state.oidc_client = deps.oidc_client
+    app.state.retrieval_service = deps.retrieval_service
+    app.state.term_service = services.term_service
+    app.state.document_service = services.document_service
+    app.state.chat_service = services.chat_service
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -401,47 +512,17 @@ def create_app(
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings.log_level)
 
-    owns_providers = providers is None
-    owns_egress = (
-        retrieval_service is None and resolved_settings.execution_mode != ExecutionMode.MOCK
+    deps = _build_runtime_dependencies(
+        resolved_settings,
+        _RuntimeOverrides(
+            providers=providers,
+            session_store=session_store,
+            chat_store=chat_store,
+            oidc_client=oidc_client,
+            retrieval_service=retrieval_service,
+        ),
     )
-    owns_oidc = oidc_client is None and resolved_settings.auth_mode == AuthMode.OIDC
-
-    active_providers = providers or build_provider_registry(resolved_settings)
-    active_session_store, active_chat_store = _resolve_stores(
-        resolved_settings, session_store, chat_store
-    )
-    active_oidc = _build_oidc_client(resolved_settings, oidc_client)
-    egress_client = _build_egress_client(resolved_settings) if owns_egress else None
-
-    active_retrieval = retrieval_service or _build_retrieval_service(
-        resolved_settings, active_providers, egress_client
-    )
-    term_service = TermService(active_providers.bioner)
-    is_remote_mode = not active_providers.phi_safe_local
-    document_service = DocumentService(
-        upload_config=resolved_settings.upload,
-        ocr_provider=active_providers.ocr,
-        vision_provider=active_providers.vision,
-        term_service=term_service,
-        is_remote_mode=is_remote_mode,
-    )
-    chat_service = ChatService(
-        llm=active_providers.llm,
-        retrieval_service=active_retrieval,
-        term_service=term_service,
-        chat_store=active_chat_store,
-        persistence_config=resolved_settings.chat_persistence,
-        is_remote_mode=is_remote_mode,
-        search_web_default=resolved_settings.retrieval.search_web_default,
-    )
-
-    owned = _OwnedResources(
-        providers=active_providers if owns_providers else None,
-        egress=egress_client,
-        oidc=active_oidc if owns_oidc else None,
-        stores=(active_session_store, active_chat_store),
-    )
+    services = _build_app_services(resolved_settings, deps)
 
     app = FastAPI(
         title="ClinicalGPT",
@@ -449,19 +530,9 @@ def create_app(
         docs_url="/api/v1/docs" if resolved_settings.security.debug else None,
         redoc_url=None,
         openapi_url="/api/v1/openapi.json" if resolved_settings.security.debug else None,
-        lifespan=_build_lifespan(owned),
+        lifespan=_build_lifespan(deps.owned),
     )
-
-    app.state.settings = resolved_settings
-    app.state.providers = active_providers
-    app.state.session_store = active_session_store
-    app.state.chat_store = active_chat_store
-    app.state.oidc_client = active_oidc
-    app.state.retrieval_service = active_retrieval
-    app.state.term_service = term_service
-    app.state.document_service = document_service
-    app.state.chat_service = chat_service
-
+    _attach_app_state(app, resolved_settings, deps, services)
     _configure_middlewares_and_routes(app, resolved_settings, static_dir)
     return app
 

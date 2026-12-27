@@ -18,6 +18,25 @@ from clinicalgpt.security.logging import get_logger
 logger = get_logger("providers.hf_router.vision")
 
 
+def _normalize_hf_ner_item(item: object, source: str) -> MedicalEntity | None:
+    """Convert a remote token-classification item into a MedicalEntity when valid."""
+    word = str(getattr(item, "word", "") or "").strip()
+    label = str(getattr(item, "entity_group", None) or getattr(item, "entity", "ENTITY"))
+    start = int(getattr(item, "start", 0) or 0)
+    end = int(getattr(item, "end", start + len(word)) or start)
+    score = max(0.0, min(1.0, float(getattr(item, "score", 0.0) or 0.0)))
+    if not (word and end >= start):
+        return None
+    return MedicalEntity(
+        text=word[:256],
+        label=label[:64],
+        start=max(0, start),
+        end=max(0, end),
+        score=score,
+        source=source,
+    )
+
+
 class HFRouterBioNERProvider:
     """BioNER adapter backed by huggingface_hub.AsyncInferenceClient.token_classification."""
 
@@ -68,23 +87,9 @@ class HFRouterBioNERProvider:
 
         entities: list[MedicalEntity] = []
         for item in raw_items or []:
-            word = str(getattr(item, "word", "") or "").strip()
-            label = str(getattr(item, "entity_group", None) or getattr(item, "entity", "ENTITY"))
-            start = int(getattr(item, "start", 0) or 0)
-            end = int(getattr(item, "end", start + len(word)) or start)
-            score = float(getattr(item, "score", 0.0) or 0.0)
-            score = max(0.0, min(1.0, score))
-            if word and end >= start:
-                entities.append(
-                    MedicalEntity(
-                        text=word[:256],
-                        label=label[:64],
-                        start=max(0, start),
-                        end=max(0, end),
-                        score=score,
-                        source=self._provider_id,
-                    )
-                )
+            entity = _normalize_hf_ner_item(item, self._provider_id)
+            if entity is not None:
+                entities.append(entity)
         return entities
 
     async def health(self) -> ProviderHealth:

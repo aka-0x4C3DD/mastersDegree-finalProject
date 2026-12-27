@@ -15,6 +15,7 @@ from pathlib import Path
 REQUIRED_KEYS = {"package", "version", "license", "source_url", "path", "sha384"}
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC_ROOT = REPO_ROOT / "src" / "clinicalgpt" / "static"
+JS_ROOT = STATIC_ROOT / "js"
 VENDOR_ROOT = STATIC_ROOT / "vendor"
 MANIFEST_PATH = VENDOR_ROOT / "vendor-manifest.json"
 LEGACY_STATIC_ROOT = REPO_ROOT / "server" / "static"
@@ -28,6 +29,15 @@ DANGEROUS_SINK_RE = re.compile(
     r"\beval\s*\(|\bnew\s+Function\s*\(|\b(?:outerHTML|insertAdjacentHTML|document\.write)\b"
 )
 FA_WEBFONT_REF_RE = re.compile(r"url\(\.\./webfonts/([^)?#]+)")
+ES_IMPORT_FROM_RE = re.compile(
+    r"""^\s*(?:import|export)\b[^;]*?\bfrom\s+(['"])([^'"]+)\1""",
+    re.MULTILINE | re.DOTALL,
+)
+ES_SIDE_EFFECT_IMPORT_RE = re.compile(
+    r"""^\s*import\s+(['"])([^'"]+)\1""",
+    re.MULTILINE,
+)
+DYNAMIC_IMPORT_RE = re.compile(r"""\bimport\s*\(""")
 
 
 class _StaticHTMLInspector(HTMLParser):
@@ -42,24 +52,27 @@ class _StaticHTMLInspector(HTMLParser):
         self._script_chunks: list[str] = []
         self.asset_refs: list[str] = []
 
+    def _record_tag_violation(self, name: str, val: str | None) -> str | None:
+        """Record any inline attribute violation or asset reference and return src value."""
+        if name == "style":
+            self._errors.append(f"Inline style= attribute found in {self._rel}")
+        elif name.startswith("on"):
+            self._errors.append(f"Inline on*= event handler attribute found in {self._rel}")
+        if name in ("src", "href") and val:
+            self.asset_refs.append(val)
+        return val if name == "src" else None
+
     def _check_tag_attributes(
         self,
         attrs: list[tuple[str, str | None]],
     ) -> str | None:
         """Check tag attributes for inline styles/handlers, record asset refs, and return src."""
-        lowered = [(name.lower(), val) for name, val in attrs]
-        self._errors.extend(
-            f"Inline style= attribute found in {self._rel}"
-            for name, _ in lowered
-            if name == "style"
-        )
-        self._errors.extend(
-            f"Inline on*= event handler attribute found in {self._rel}"
-            for name, _ in lowered
-            if name.startswith("on")
-        )
-        self.asset_refs.extend(val for name, val in lowered if name in ("src", "href") and val)
-        return next((val for name, val in lowered if name == "src"), None)
+        src_value: str | None = None
+        for raw_name, val in attrs:
+            found_src = self._record_tag_violation(raw_name.lower(), val)
+            if found_src is not None:
+                src_value = found_src
+        return src_value
 
     def _check_script_element(self, src_value: str | None, *, self_closing: bool) -> None:
         """Verify script elements have local src attributes and track open script bodies."""
@@ -300,24 +313,64 @@ def _check_html_asset(rel: Path, text: str, errors: list[str]) -> None:
     errors.extend(f"Missing referenced static asset in {rel}: {ref}" for ref in missing_static)
 
 
+def _validate_js_import_specifier(
+    rel: Path,
+    spec: str,
+    js_resolved: Path,
+    errors: list[str],
+) -> None:
+    """Verify an ES module import specifier resolves strictly to an existing ./<file>.js."""
+    if not spec.startswith("./") or not spec.endswith(".js") or "/" in spec.removeprefix("./"):
+        errors.append(
+            f"ES module import must use a local './<module>.js' specifier in {rel}: {spec}"
+        )
+        return
+    target = JS_ROOT / spec.removeprefix("./")
+    if target.is_symlink():
+        errors.append(f"ES module import target must not be a symlink in {rel}: {spec}")
+        return
+    resolved = target.resolve()
+    if resolved.parent != js_resolved or not resolved.is_file():
+        errors.append(f"Missing or invalid ES module import target in {rel}: {spec}")
+
+
+def _check_js_module_imports(rel: Path, text: str, errors: list[str]) -> None:
+    """Validate ES module import specifiers and reject dynamic import() calls."""
+    if DYNAMIC_IMPORT_RE.search(text):
+        errors.append(f"Dynamic import() call is disallowed in {rel}")
+    js_resolved = JS_ROOT.resolve()
+    specs = [match.group(2) for match in ES_IMPORT_FROM_RE.finditer(text)]
+    specs.extend(match.group(2) for match in ES_SIDE_EFFECT_IMPORT_RE.finditer(text))
+    for spec in specs:
+        _validate_js_import_specifier(rel, spec, js_resolved, errors)
+
+
 def _check_js_asset(rel: Path, text: str, errors: list[str]) -> None:
-    """Scan JavaScript source for inline style mutations and dangerous DOM/eval sinks."""
+    """Scan JavaScript source for inline style mutations, dangerous sinks, and bad imports."""
     if SET_STYLE_ATTR_RE.search(text):
         errors.append(f"setAttribute('style', ...) call found in {rel}")
     sink_hits = DANGEROUS_SINK_RE.findall(text)
     if sink_hits:
         errors.append(f"Dangerous JS sink(s) in {rel}: {sorted(set(sink_hits))}")
+    _check_js_module_imports(rel, text, errors)
+
+
+def _collect_frontend_targets(errors: list[str]) -> list[Path]:
+    """Collect static HTML, CSS, and all JS module files under static/js/."""
+    targets = [STATIC_ROOT / "index.html", STATIC_ROOT / "css" / "style.css"]
+    js_files = sorted(JS_ROOT.glob("*.js")) if JS_ROOT.is_dir() else []
+    if not js_files:
+        errors.append(f"No JavaScript files found under {JS_ROOT.relative_to(REPO_ROOT)}")
+    elif not (JS_ROOT / "app.js").is_file():
+        errors.append(f"Missing frontend entrypoint: {(JS_ROOT / 'app.js').relative_to(REPO_ROOT)}")
+    targets.extend(js_files)
+    return targets
 
 
 def verify_app_sources(errors: list[str]) -> None:
     """Scan frontend HTML, CSS, and JS files for CSP, URL, storage, and sink violations."""
-    targets = [
-        STATIC_ROOT / "index.html",
-        STATIC_ROOT / "css" / "style.css",
-        STATIC_ROOT / "js" / "app.js",
-    ]
     suffix_checks = {".html": _check_html_asset, ".js": _check_js_asset}
-    for path in targets:
+    for path in _collect_frontend_targets(errors):
         if not path.is_file():
             errors.append(f"Missing frontend file: {path.relative_to(REPO_ROOT)}")
             continue

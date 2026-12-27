@@ -414,10 +414,6 @@ body {
     overflow-wrap: break-word;
 }
 
-.message-body p:last-child {
-    margin-bottom: 0;
-}
-
 .user-text {
     white-space: pre-wrap;
 }
@@ -676,7 +672,7 @@ mark.medical-term.term-symptom {
     font-size: 0.9rem;
     font-weight: 600;
     color: var(--text-color);
-    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .doc-table-wrap {
@@ -821,6 +817,10 @@ mark.medical-term.term-symptom {
 
 .markdown-content p {
     margin-bottom: 0.7rem;
+}
+
+.message-body p:last-child {
+    margin-bottom: 0;
 }
 
 .markdown-content ul,

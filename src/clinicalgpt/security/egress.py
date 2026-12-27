@@ -9,7 +9,7 @@ import socket
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -58,12 +58,12 @@ def _is_forbidden_ip(ip_str: str) -> bool:
     if isinstance(addr, ipaddress.IPv6Address):
         if addr.ipv4_mapped is not None:
             return _is_forbidden_ip(str(addr.ipv4_mapped))
-        if any(addr in net for net in (_IPV6_ULA, _IPV6_LINK_LOCAL, _IPV6_DOCS)):
-            return True
-    elif any(addr in net for net in (_CGNAT_NETWORK, _IPV4_ZERO_NETWORK, _IPV4_BENCHMARK)):
-        return True
-
-    return _is_non_global_address(addr)
+        return any(
+            addr in net for net in (_IPV6_ULA, _IPV6_LINK_LOCAL, _IPV6_DOCS)
+        ) or _is_non_global_address(addr)
+    return any(
+        addr in net for net in (_CGNAT_NETWORK, _IPV4_ZERO_NETWORK, _IPV4_BENCHMARK)
+    ) or _is_non_global_address(addr)
 
 
 def _is_ip_literal(hostname: str) -> bool:
@@ -75,20 +75,72 @@ def _is_ip_literal(hostname: str) -> bool:
         return False
 
 
+def _host_matches_entry(host: str, raw_entry: str) -> bool:
+    """Return True when host matches one allowlist entry (exact or .suffix)."""
+    entry = raw_entry.strip().lower().rstrip(".")
+    if not entry:
+        return False
+    if entry.startswith("."):
+        suffix = entry[1:]
+        return host == suffix or host.endswith(f".{suffix}")
+    return host == entry
+
+
 def _matches_allowlist(hostname: str, allowed_hosts: Sequence[str]) -> bool:
     """Return True if hostname matches an exact or dot-prefixed allowlist entry."""
     host = hostname.lower().rstrip(".")
-    for raw_entry in allowed_hosts:
-        entry = raw_entry.strip().lower().rstrip(".")
-        if not entry:
-            continue
-        if entry.startswith("."):
-            suffix = entry[1:]
-            if host == suffix or host.endswith(f".{suffix}"):
-                return True
-        elif host == entry:
-            return True
-    return False
+    return any(_host_matches_entry(host, entry) for entry in allowed_hosts)
+
+
+def _split_egress_url(url: str) -> tuple[SplitResult, int | None]:
+    """Reject control characters and split an outbound URL into parts and port."""
+    if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
+        raise EgressError("Invalid outbound URL")
+    try:
+        parts = urlsplit(url)
+        return parts, parts.port
+    except ValueError as exc:
+        raise EgressError("Invalid outbound URL") from exc
+
+
+def _validate_url_authority(parts: SplitResult) -> tuple[str, str]:
+    """Reject embedded userinfo or missing hostnames and return normalized scheme and host."""
+    if parts.username is not None or parts.password is not None:
+        raise EgressError("Outbound URLs with embedded userinfo are prohibited")
+    if not parts.hostname:
+        raise EgressError("Outbound URL missing hostname")
+    return parts.scheme.lower(), parts.hostname.lower().rstrip(".")
+
+
+def _is_permitted_loopback_http(
+    scheme: str,
+    hostname: str,
+    *,
+    allow_insecure_loopback_http: bool,
+) -> bool:
+    """Return True when explicit dev loopback http:// egress is permitted."""
+    return (
+        allow_insecure_loopback_http
+        and scheme == "http"
+        and hostname in {"127.0.0.1", "localhost", "::1"}
+    )
+
+
+def _validate_https_target(
+    scheme: str,
+    hostname: str,
+    port: int | None,
+    allowed_hosts: Sequence[str],
+) -> None:
+    """Enforce HTTPS scheme, TCP port 443, non-IP hostname, and allowlist membership."""
+    if scheme != "https":
+        raise EgressError(f"Only https:// egress is permitted, got scheme {scheme!r}")
+    if port not in (None, 443):
+        raise EgressError(f"Only TCP port 443 is permitted for egress, got {port!r}")
+    if _is_ip_literal(hostname):
+        raise EgressError("Direct IP-literal egress URLs are prohibited")
+    if not _matches_allowlist(hostname, allowed_hosts):
+        raise EgressError(f"Hostname {hostname!r} is not in the egress allowlist")
 
 
 def validate_egress_url(
@@ -101,42 +153,13 @@ def validate_egress_url(
 
     Returns (normalized_hostname, port, scheme).
     """
-    if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
-        raise EgressError("Invalid outbound URL")
-
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError as exc:
-        raise EgressError("Invalid outbound URL") from exc
-    scheme = parts.scheme.lower()
-    if parts.username is not None or parts.password is not None:
-        raise EgressError("Outbound URLs with embedded userinfo are prohibited")
-
-    hostname = parts.hostname
-    if not hostname:
-        raise EgressError("Outbound URL missing hostname")
-    hostname_lower = hostname.lower().rstrip(".")
-
-    if (
-        allow_insecure_loopback_http
-        and scheme == "http"
-        and hostname_lower in {"127.0.0.1", "localhost", "::1"}
+    parts, port = _split_egress_url(url)
+    scheme, hostname_lower = _validate_url_authority(parts)
+    if _is_permitted_loopback_http(
+        scheme, hostname_lower, allow_insecure_loopback_http=allow_insecure_loopback_http
     ):
         return hostname_lower, port or 80, scheme
-
-    if scheme != "https":
-        raise EgressError(f"Only https:// egress is permitted, got scheme {scheme!r}")
-
-    if port not in (None, 443):
-        raise EgressError(f"Only TCP port 443 is permitted for egress, got {port!r}")
-
-    if _is_ip_literal(hostname_lower):
-        raise EgressError("Direct IP-literal egress URLs are prohibited")
-
-    if not _matches_allowlist(hostname_lower, allowed_hosts):
-        raise EgressError(f"Hostname {hostname_lower!r} is not in the egress allowlist")
-
+    _validate_https_target(scheme, hostname_lower, port, allowed_hosts)
     return hostname_lower, 443, scheme
 
 
@@ -146,10 +169,8 @@ def _default_resolver(hostname: str, port: int) -> list[str]:
     ips: list[str] = []
     for info in infos:
         sockaddr = info[4]
-        if sockaddr and isinstance(sockaddr[0], str):
-            ip = sockaddr[0]
-            if ip not in ips:
-                ips.append(ip)
+        if sockaddr and isinstance(sockaddr[0], str) and sockaddr[0] not in ips:
+            ips.append(sockaddr[0])
     return ips
 
 
@@ -202,6 +223,15 @@ class _CircuitState:
 
     failures: int = 0
     open_until: float = 0.0
+
+
+@dataclass(frozen=True)
+class _HopContext:
+    """Immutable per-request parameters shared across outbound redirect hops."""
+
+    method: str
+    headers: dict[str, str] | None
+    max_redirects: int
 
 
 class SafeEgressClient:
@@ -277,23 +307,24 @@ class SafeEgressClient:
         if state.failures >= self._cb_failures:
             state.open_until = time.monotonic() + self._cb_cooldown_s
 
-    async def _resolve_and_verify(self, hostname: str, port: int, scheme: str) -> str:
-        """Resolve hostname asynchronously and reject forbidden or empty IP results."""
-        if (
-            self._allow_insecure_loopback_http
-            and scheme == "http"
-            and hostname in {"127.0.0.1", "localhost", "::1"}
-        ):
-            return "127.0.0.1" if hostname == "localhost" else hostname
-
+    async def _resolve_host_ips(self, hostname: str, port: int) -> list[str]:
+        """Resolve hostname via threadpool and ensure at least one address is returned."""
         try:
             ips = await asyncio.to_thread(self._resolver, hostname, port)
         except OSError as exc:
             raise EgressError(f"DNS resolution failed for {hostname!r}") from exc
-
         if not ips:
             raise EgressError(f"DNS resolution returned no addresses for {hostname!r}")
+        return ips
 
+    async def _resolve_and_verify(self, hostname: str, port: int, scheme: str) -> str:
+        """Resolve hostname asynchronously and reject forbidden or empty IP results."""
+        if _is_permitted_loopback_http(
+            scheme, hostname, allow_insecure_loopback_http=self._allow_insecure_loopback_http
+        ):
+            return "127.0.0.1" if hostname == "localhost" else hostname
+
+        ips = await self._resolve_host_ips(hostname, port)
         for ip in ips:
             if _is_forbidden_ip(ip):
                 raise EgressError(f"Resolved address for {hostname!r} is in a prohibited range")
@@ -333,6 +364,49 @@ class SafeEgressClient:
                 extensions["sni_hostname"] = hostname
         return hostname, target_url, req_headers, extensions
 
+    def _record_http_outcome(self, hostname: str, status_code: int) -> None:
+        """Update circuit-breaker state based on HTTP response status code."""
+        if status_code >= 500:
+            self._record_failure(hostname)
+        else:
+            self._record_success(hostname)
+
+    async def _execute_hop(
+        self,
+        ctx: _HopContext,
+        current_url: str,
+        params: dict[str, str | int] | None,
+        hop: int,
+    ) -> str | tuple[int, dict[str, str], bytes]:
+        """Execute one validated HTTP hop, returning a redirect URL or response tuple."""
+        hostname, target_url, req_headers, extensions = await self.prepare_target(current_url)
+        if ctx.headers:
+            req_headers.update(ctx.headers)
+        try:
+            async with self._client.stream(
+                ctx.method, target_url, params=params, headers=req_headers, extensions=extensions
+            ) as response:
+                redirect_url = _resolve_redirect_url(
+                    response, current_url, hop=hop, max_redirects=ctx.max_redirects
+                )
+                if redirect_url is not None:
+                    return redirect_url
+                _check_content_length_header(response, self._max_response_bytes)
+                body = await _read_bounded_body(response, self._max_response_bytes)
+                self._record_http_outcome(hostname, response.status_code)
+                resp_headers = {k.lower(): v for k, v in response.headers.items()}
+                return response.status_code, resp_headers, body
+        except EgressError:
+            self._record_failure(hostname)
+            raise
+        except httpx.HTTPError as exc:
+            self._record_failure(hostname)
+            logger.warning(
+                "egress_request_failed",
+                extra={"host": hostname, "error_type": type(exc).__name__},
+            )
+            raise EgressError(f"Outbound HTTP request failed for {hostname!r}") from exc
+
     async def request_bytes(
         self,
         method: str,
@@ -345,47 +419,14 @@ class SafeEgressClient:
         """Perform an SSRF-checked request with strict redirect and response-size enforcement."""
         current_url = url
         current_params = params
+        ctx = _HopContext(method=method, headers=headers, max_redirects=max_redirects)
 
         for hop in range(max_redirects + 1):
-            hostname, target_url, req_headers, extensions = await self.prepare_target(current_url)
-            if headers:
-                req_headers.update(headers)
-
-            try:
-                async with self._client.stream(
-                    method,
-                    target_url,
-                    params=current_params,
-                    headers=req_headers,
-                    extensions=extensions,
-                ) as response:
-                    redirect_url = _resolve_redirect_url(
-                        response, current_url, hop=hop, max_redirects=max_redirects
-                    )
-                    if redirect_url is not None:
-                        current_url = redirect_url
-                        current_params = None
-                        continue
-
-                    _check_content_length_header(response, self._max_response_bytes)
-                    body = await _read_bounded_body(response, self._max_response_bytes)
-
-                    if response.status_code >= 500:
-                        self._record_failure(hostname)
-                    else:
-                        self._record_success(hostname)
-                    resp_headers = {k.lower(): v for k, v in response.headers.items()}
-                    return response.status_code, resp_headers, body
-            except EgressError:
-                self._record_failure(hostname)
-                raise
-            except httpx.HTTPError as exc:
-                self._record_failure(hostname)
-                logger.warning(
-                    "egress_request_failed",
-                    extra={"host": hostname, "error_type": type(exc).__name__},
-                )
-                raise EgressError(f"Outbound HTTP request failed for {hostname!r}") from exc
+            outcome = await self._execute_hop(ctx, current_url, current_params, hop)
+            if not isinstance(outcome, str):
+                return outcome
+            current_url = outcome
+            current_params = None
 
         raise EgressError("Maximum redirect hops exceeded")
 

@@ -6,10 +6,11 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from clinicalgpt.config.defaults import ModelEntry
-from clinicalgpt.providers.base import ProviderNotReadyError
+from clinicalgpt.providers.base import ProviderHealth, ProviderNotReadyError
 
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -131,3 +132,44 @@ def load_pinned_safetensors_pair(
         model = model.to(device_info.device)
     model.eval()
     return loader, model
+
+
+@dataclass
+class LazySafetensorsPair:
+    """Lazy cached holder for a pinned safetensors preprocessor and model pair."""
+
+    entry: ModelEntry
+    hf_token: str | None
+    device_info: Any
+    _pair: tuple[Any, Any] | None = field(default=None, repr=False)
+
+    def get_or_load(self, loader_cls: Any, model_cls: Any) -> tuple[Any, Any]:
+        """Return cached (loader, model) pair, loading lazily with pinned invariants."""
+        require_local_torch()
+        if self._pair is not None:
+            return self._pair
+        self._pair = load_pinned_safetensors_pair(
+            self.entry,
+            hf_token=self.hf_token,
+            device_info=self.device_info,
+            loader_cls=loader_cls,
+            model_cls=model_cls,
+        )
+        return self._pair
+
+    def clear(self) -> None:
+        """Release references to the cached loader and model."""
+        self._pair = None
+
+    def health(self, provider_id: str, role: str) -> ProviderHealth:
+        """Report provider readiness based on the optional local-torch extra."""
+        installed = is_local_torch_installed()
+        return ProviderHealth(
+            provider_id=provider_id,
+            role=role,
+            ready=installed,
+            model_id=self.entry.repo_id,
+            mode="local_transformers",
+            detail=None if installed else "missing_local_torch_extra",
+            extra={"revision": self.entry.revision},
+        )

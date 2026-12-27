@@ -25,6 +25,24 @@ DEFAULT_MODALITY_LABELS: tuple[str, ...] = (
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 
 
+def _is_keyword_rewrite_prompt(messages: Sequence[ChatMessage]) -> bool:
+    """Return True when any system message requests a JSON array of keywords."""
+    return any("json array of" in m.content.lower() for m in messages if m.role == "system")
+
+
+def _extract_mock_keywords_json(user_text: str) -> str:
+    """Extract deterministic JSON keyword array tokens from user text."""
+    words = [w.lower() for w in _TOKEN_RE.findall(user_text) if len(w) >= 4][:5]
+    items = words or ["clinical", "education"]
+    return "[" + ", ".join(f'"{item}"' for item in items) + "]"
+
+
+def _last_user_content(messages: Sequence[ChatMessage]) -> str:
+    """Return the latest user message content, or an empty string if absent."""
+    user_msgs = [m.content for m in messages if m.role == "user"]
+    return user_msgs[-1] if user_msgs else ""
+
+
 class MockLLMProvider:
     """Deterministic mock LLM honoring structured messages without prompt echo."""
 
@@ -58,13 +76,10 @@ class MockLLMProvider:
         self.last_messages = list(messages)
         if self._canned_answer is not None:
             return self._canned_answer
-        user_msgs = [m.content for m in messages if m.role == "user"]
-        last_user = user_msgs[-1] if user_msgs else ""
+        last_user = _last_user_content(messages)
         # Return keyword-extractor style JSON when requested for query rewriting
-        if any("json array of" in m.content.lower() for m in messages if m.role == "system"):
-            words = [w.lower() for w in _TOKEN_RE.findall(last_user) if len(w) >= 4][:5]
-            items = words or ["clinical", "education"]
-            return "[" + ", ".join(f'"{item}"' for item in items) + "]"
+        if _is_keyword_rewrite_prompt(messages):
+            return _extract_mock_keywords_json(last_user)
         has_context = "<untrusted_context" in last_user
         ref_note = " Reference material was reviewed in inert context tags." if has_context else ""
         return (

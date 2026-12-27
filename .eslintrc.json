@@ -1,0 +1,49 @@
+{
+  "root": true,
+  "env": {
+    "es2022": true,
+    "browser": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2022,
+    "sourceType": "module"
+  },
+  "globals": {
+    "window": "readonly",
+    "document": "readonly",
+    "URL": "readonly",
+    "Headers": "readonly",
+    "fetch": "readonly",
+    "Node": "readonly",
+    "NodeFilter": "readonly",
+    "TextDecoder": "readonly",
+    "AbortController": "readonly",
+    "FormData": "readonly",
+    "Blob": "readonly",
+    "HTMLElement": "readonly",
+    "Element": "readonly",
+    "Event": "readonly",
+    "CustomEvent": "readonly",
+    "setTimeout": "readonly",
+    "clearTimeout": "readonly",
+    "console": "readonly"
+  },
+  "ignorePatterns": [
+    "src/clinicalgpt/static/vendor/**",
+    "graphify-out/**",
+    ".qlty/**",
+    ".venv/**",
+    "eslint.config.mjs"
+  ],
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": "error",
+    "no-eval": "error",
+    "no-implied-eval": "error",
+    "no-new-func": "error",
+    "no-script-url": "error",
+    "eqeqeq": "error",
+    "no-var": "error",
+    "prefer-const": "error"
+  }
+}

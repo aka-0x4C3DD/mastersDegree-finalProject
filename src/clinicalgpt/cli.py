@@ -94,6 +94,44 @@ async def _probe_openai_endpoint(url: str, *, timeout_s: float = 3.0) -> str:
         return f"unreachable ({type(exc).__name__})"
 
 
+def _load_doctor_settings() -> Settings:
+    """Load Settings and print a concise non-secret summary, exiting on failure."""
+    try:
+        settings = Settings()
+    except Exception as exc:
+        typer.echo(f"settings:       INVALID ({exc})", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"execution_mode: {settings.execution_mode.value}")
+    typer.echo(f"model_profile:  {settings.model_profile}")
+    typer.echo(f"auth_mode:      {settings.auth_mode.value}")
+    typer.echo(f"hf_token:       {_format_token_state(settings.hf_token)}")
+    typer.echo(f"persistence:    {'enabled' if settings.chat_persistence.enabled else 'disabled'}")
+    return settings
+
+
+def _check_doctor_manifest(manifest_path: Path, profile_name: str) -> bool:
+    """Validate the pinned model manifest and active profile, echoing status."""
+    try:
+        loaded = load_models_manifest(manifest_path)
+        profile = loaded.get_profile(profile_name)
+    except Exception as exc:
+        typer.echo(f"models.toml:    INVALID ({exc})", err=True)
+        return False
+    typer.echo(
+        f"models.toml:    OK ({len(profile.models)} pinned entries, "
+        f"phi_safe_local={profile.phi_safe_local})"
+    )
+    return True
+
+
+def _echo_optional_extras() -> None:
+    """Report installation status for optional local-torch and office extras."""
+    torch_ok = importlib.util.find_spec("torch") is not None
+    docling_ok = importlib.util.find_spec("docling") is not None
+    typer.echo(f"extra local-torch: {'installed' if torch_ok else 'not installed'}")
+    typer.echo(f"extra office:      {'installed' if docling_ok else 'not installed'}")
+
+
 @app.command()
 def doctor(
     manifest: Annotated[Path | None, typer.Option(help="Override the configured manifest.")] = None,
@@ -102,35 +140,9 @@ def doctor(
     ] = True,
 ) -> None:
     """Validate configuration, models.toml pins, optional extras, and endpoint reachability."""
-    ok = True
-    try:
-        settings = Settings()
-        typer.echo(f"execution_mode: {settings.execution_mode.value}")
-        typer.echo(f"model_profile:  {settings.model_profile}")
-        typer.echo(f"auth_mode:      {settings.auth_mode.value}")
-        typer.echo(f"hf_token:       {_format_token_state(settings.hf_token)}")
-        typer.echo(
-            f"persistence:    {'enabled' if settings.chat_persistence.enabled else 'disabled'}"
-        )
-    except Exception as exc:
-        typer.echo(f"settings:       INVALID ({exc})", err=True)
-        raise typer.Exit(code=1) from exc
-
-    try:
-        loaded = load_models_manifest(manifest or settings.models_manifest)
-        profile = loaded.get_profile(settings.model_profile)
-        typer.echo(
-            f"models.toml:    OK ({len(profile.models)} pinned entries, "
-            f"phi_safe_local={profile.phi_safe_local})"
-        )
-    except Exception as exc:
-        typer.echo(f"models.toml:    INVALID ({exc})", err=True)
-        ok = False
-
-    torch_ok = importlib.util.find_spec("torch") is not None
-    docling_ok = importlib.util.find_spec("docling") is not None
-    typer.echo(f"extra local-torch: {'installed' if torch_ok else 'not installed'}")
-    typer.echo(f"extra office:      {'installed' if docling_ok else 'not installed'}")
+    settings = _load_doctor_settings()
+    ok = _check_doctor_manifest(manifest or settings.models_manifest, settings.model_profile)
+    _echo_optional_extras()
 
     if check_endpoints and settings.execution_mode == ExecutionMode.LOCAL_OPENAI:
         status_text = asyncio.run(_probe_openai_endpoint(settings.local_openai_base_url))

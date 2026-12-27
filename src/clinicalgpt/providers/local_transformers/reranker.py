@@ -11,8 +11,7 @@ from clinicalgpt.config.defaults import ModelEntry
 from clinicalgpt.providers.base import ProviderHealth, ProviderNotReadyError
 from clinicalgpt.providers.local_transformers.device import detect_device
 from clinicalgpt.providers.local_transformers.runtime import (
-    is_local_torch_installed,
-    load_pinned_safetensors_pair,
+    LazySafetensorsPair,
     require_local_torch,
     validate_model_entry,
 )
@@ -23,33 +22,23 @@ class LocalRerankerProvider:
 
     def __init__(self, *, entry: ModelEntry, hf_token: str | None = None) -> None:
         """Initialize the lazy local cross-encoder reranker provider."""
-        self._entry = validate_model_entry(entry)
-        self._hf_token = hf_token
-        self._tokenizer: Any = None
-        self._model: Any = None
-        self._device_info = detect_device()
+        self._pair = LazySafetensorsPair(
+            entry=validate_model_entry(entry),
+            hf_token=hf_token,
+            device_info=detect_device(),
+        )
 
     @property
     def model_id(self) -> str:
         """Return the configured reranker repository identifier."""
-        return self._entry.repo_id
+        return self._pair.entry.repo_id
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
         """Lazily load and cache the tokenizer and sequence-classification model."""
         require_local_torch()
-        if self._tokenizer is not None and self._model is not None:
-            return self._tokenizer, self._model
-
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-        self._tokenizer, self._model = load_pinned_safetensors_pair(
-            self._entry,
-            hf_token=self._hf_token,
-            device_info=self._device_info,
-            loader_cls=AutoTokenizer,
-            model_cls=AutoModelForSequenceClassification,
-        )
-        return self._tokenizer, self._model
+        return self._pair.get_or_load(AutoTokenizer, AutoModelForSequenceClassification)
 
     def _rerank_sync(
         self,
@@ -101,18 +90,8 @@ class LocalRerankerProvider:
 
     async def health(self) -> ProviderHealth:
         """Report local reranker readiness based on the local-torch extra."""
-        installed = is_local_torch_installed()
-        return ProviderHealth(
-            provider_id="local_reranker",
-            role="reranker",
-            ready=installed,
-            model_id=self._entry.repo_id,
-            mode="local_transformers",
-            detail=None if installed else "missing_local_torch_extra",
-            extra={"revision": self._entry.revision},
-        )
+        return self._pair.health("local_reranker", "reranker")
 
     async def aclose(self) -> None:
         """Release references to the loaded reranker model and tokenizer."""
-        self._model = None
-        self._tokenizer = None
+        self._pair.clear()

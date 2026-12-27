@@ -13,6 +13,7 @@ from clinicalgpt.config.settings import ChatPersistenceConfig
 from clinicalgpt.providers.base import LLMProvider, ProviderNotReadyError
 from clinicalgpt.schemas.auth import UserPrincipal
 from clinicalgpt.schemas.chat import ChatMessage, ChatRequest, ChatResponse, Citation, StreamEvent
+from clinicalgpt.schemas.common import SafetyBanner
 from clinicalgpt.schemas.medical_terms import MedicalEntity
 from clinicalgpt.schemas.retrieval import RetrievalQuery, RetrievedPassage
 from clinicalgpt.security.clinical_safety import build_safety_banner, verify_cited_ids
@@ -33,6 +34,20 @@ _KEYWORD_SYSTEM_PROMPT = (
 _UNSAFE_KEYWORD = re.compile(r"@|://|\b(?:mrn|dob|ssn)\b|(?:\d[ ()./-]*){5}", re.IGNORECASE)
 
 
+def _normalize_keyword(item: object) -> str | None:
+    """Validate and normalize a single candidate keyword, or return None if unsafe."""
+    if not isinstance(item, str):
+        return None
+    keyword = " ".join(item.split())
+    if (
+        len(keyword) > 64
+        or not any(char.isalpha() for char in keyword)
+        or _UNSAFE_KEYWORD.search(keyword)
+    ):
+        return None
+    return keyword
+
+
 def _parse_keyword_json(raw: str) -> list[str]:
     """Accept only a complete, bounded keyword array. Never salvage partial output."""
     parsed = json.loads(raw)
@@ -41,20 +56,41 @@ def _parse_keyword_json(raw: str) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for item in parsed:
-        if not isinstance(item, str):
-            return []
-        keyword = " ".join(item.split())
-        if (
-            len(keyword) > 64
-            or not any(char.isalpha() for char in keyword)
-            or _UNSAFE_KEYWORD.search(keyword)
-        ):
+        keyword = _normalize_keyword(item)
+        if keyword is None:
             return []
         key = keyword.casefold()
         if key not in seen:
             cleaned.append(keyword)
             seen.add(key)
     return cleaned
+
+
+def _resolve_chat_ids(req: ChatRequest, request_id: str | None) -> tuple[str, str]:
+    """Resolve request and conversation identifiers for a chat turn."""
+    return request_id or uuid.uuid4().hex, req.conversation_id or uuid.uuid4().hex
+
+
+def _is_emergency_banner(safety: SafetyBanner) -> bool:
+    """Return True when safety screening detected an active emergency red flag."""
+    return bool(safety.is_emergency_red_flag and safety.emergency_guidance)
+
+
+def _build_citations_event(
+    passages: Sequence[RetrievedPassage],
+    full_answer: str,
+    keywords: list[str],
+) -> StreamEvent:
+    """Build the SSE citations payload after grounding generated output."""
+    citations, unverified_ids = _ground_citations(passages, full_answer)
+    return StreamEvent(
+        event="citations",
+        data={
+            "citations": [c.model_dump(mode="json") for c in citations],
+            "unverified_citation_ids": unverified_ids,
+            "search_keywords": keywords,
+        },
+    )
 
 
 def _ground_citations(
@@ -216,6 +252,99 @@ class ChatService:
                 "Medical term extraction unavailable (optional [local-torch] extra not installed)."
             ]
 
+    def _build_emergency_chat_response(
+        self,
+        req: ChatRequest,
+        principal: UserPrincipal,
+        safety: SafetyBanner,
+        meta: tuple[str, str, float],
+    ) -> ChatResponse:
+        """Build immediate non-streaming ChatResponse for emergency red-flag queries."""
+        rid, conversation_id, started = meta
+        answer = safety.emergency_guidance or ""
+        persisted = self._persist_turn(principal, req, conversation_id, answer)
+        return ChatResponse(
+            request_id=rid,
+            conversation_id=conversation_id,
+            answer=answer,
+            model_id=self._llm.model_id,
+            backend_mode=self._llm.backend_mode,
+            safety=safety,
+            persisted=persisted,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+
+    def _build_meta_event(self, rid: str, conversation_id: str) -> StreamEvent:
+        """Construct the opening SSE metadata event."""
+        return StreamEvent(
+            event="meta",
+            data={
+                "request_id": rid,
+                "conversation_id": conversation_id,
+                "model_id": self._llm.model_id,
+                "backend_mode": self._llm.backend_mode,
+            },
+        )
+
+    async def _stream_emergency_events(
+        self,
+        req: ChatRequest,
+        principal: UserPrincipal,
+        safety: SafetyBanner,
+        meta: tuple[str, float],
+    ) -> AsyncIterator[StreamEvent]:
+        """Yield emergency delta and done SSE events and persist turn when allowed."""
+        conversation_id, started = meta
+        answer = safety.emergency_guidance or ""
+        yield StreamEvent(event="delta", data={"text": answer})
+        persisted = self._persist_turn(principal, req, conversation_id, answer)
+        yield StreamEvent(
+            event="done",
+            data={"persisted": persisted, "latency_ms": int((time.monotonic() - started) * 1000)},
+        )
+
+    async def _stream_llm_deltas(
+        self,
+        req: ChatRequest,
+        messages: Sequence[ChatMessage],
+        parts: list[str],
+    ) -> AsyncIterator[StreamEvent]:
+        """Stream LLM text deltas into parts, yielding an error event on failure."""
+        try:
+            async for delta in self._llm.stream(
+                messages, max_tokens=req.max_tokens, temperature=req.temperature
+            ):
+                parts.append(delta)
+                yield StreamEvent(event="delta", data={"text": delta})
+        except Exception as exc:
+            logger.error("chat_stream_failed", extra={"error_type": type(exc).__name__})
+            yield StreamEvent(
+                event="error",
+                data={"code": "provider_error", "message": "Streaming response failed"},
+            )
+
+    async def _build_done_event(
+        self,
+        req: ChatRequest,
+        principal: UserPrincipal,
+        meta: tuple[str, float],
+        completion: tuple[str, list[str]],
+    ) -> StreamEvent:
+        """Extract optional terms, persist turn if enabled, and return final SSE done event."""
+        conversation_id, started = meta
+        full_answer, search_warnings = completion
+        medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
+        persisted = self._persist_turn(principal, req, conversation_id, full_answer)
+        return StreamEvent(
+            event="done",
+            data={
+                "persisted": persisted,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+                "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
+                "capability_warnings": search_warnings + capability_warnings,
+            },
+        )
+
     async def handle_chat(
         self,
         req: ChatRequest,
@@ -225,43 +354,24 @@ class ChatService:
     ) -> ChatResponse:
         """Execute a complete non-streaming chat turn with safety and citation checks."""
         started = time.monotonic()
-        rid = request_id or uuid.uuid4().hex
-        conversation_id = req.conversation_id or uuid.uuid4().hex
-
+        rid, conversation_id = _resolve_chat_ids(req, request_id)
         safety = build_safety_banner(
-            req.query,
-            ocr_used=req.document_is_ocr,
-            is_remote_mode=self._is_remote_mode,
+            req.query, ocr_used=req.document_is_ocr, is_remote_mode=self._is_remote_mode
         )
-
         # Emergency red-flag short-circuit returns immediate guidance without waiting on RAG/LLM
-        if safety.is_emergency_red_flag and safety.emergency_guidance:
-            answer = safety.emergency_guidance
-            persisted = self._persist_turn(principal, req, conversation_id, answer)
-            return ChatResponse(
-                request_id=rid,
-                conversation_id=conversation_id,
-                answer=answer,
-                model_id=self._llm.model_id,
-                backend_mode=self._llm.backend_mode,
-                safety=safety,
-                persisted=persisted,
-                latency_ms=int((time.monotonic() - started) * 1000),
+        if _is_emergency_banner(safety):
+            return self._build_emergency_chat_response(
+                req, principal, safety, (rid, conversation_id, started)
             )
 
         keywords, passages, search_warnings = await self._prepare_context(req)
         messages = self._build_messages(req, passages)
         answer = await self._llm.generate(
-            messages,
-            max_tokens=req.max_tokens,
-            temperature=req.temperature,
+            messages, max_tokens=req.max_tokens, temperature=req.temperature
         )
-
         citations, unverified_ids = _ground_citations(passages, answer)
-
         medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
         persisted = self._persist_turn(principal, req, conversation_id, answer)
-
         return ChatResponse(
             request_id=rid,
             conversation_id=conversation_id,
@@ -287,77 +397,31 @@ class ChatService:
     ) -> AsyncIterator[StreamEvent]:
         """Yield structured SSE events for safety checks, tokens, citations, and completion."""
         started = time.monotonic()
-        rid = request_id or uuid.uuid4().hex
-        conversation_id = req.conversation_id or uuid.uuid4().hex
+        rid, conversation_id = _resolve_chat_ids(req, request_id)
         safety = build_safety_banner(
-            req.query,
-            ocr_used=req.document_is_ocr,
-            is_remote_mode=self._is_remote_mode,
+            req.query, ocr_used=req.document_is_ocr, is_remote_mode=self._is_remote_mode
         )
-
-        yield StreamEvent(
-            event="meta",
-            data={
-                "request_id": rid,
-                "conversation_id": conversation_id,
-                "model_id": self._llm.model_id,
-                "backend_mode": self._llm.backend_mode,
-            },
-        )
+        yield self._build_meta_event(rid, conversation_id)
         yield StreamEvent(event="safety", data=safety.model_dump(mode="json"))
 
-        if safety.is_emergency_red_flag and safety.emergency_guidance:
-            answer = safety.emergency_guidance
-            yield StreamEvent(event="delta", data={"text": answer})
-            persisted = self._persist_turn(principal, req, conversation_id, answer)
-            yield StreamEvent(
-                event="done",
-                data={
-                    "persisted": persisted,
-                    "latency_ms": int((time.monotonic() - started) * 1000),
-                },
-            )
+        if _is_emergency_banner(safety):
+            async for event in self._stream_emergency_events(
+                req, principal, safety, (conversation_id, started)
+            ):
+                yield event
             return
 
         keywords, passages, search_warnings = await self._prepare_context(req)
-        messages = self._build_messages(req, passages)
         parts: list[str] = []
-
-        try:
-            async for delta in self._llm.stream(
-                messages,
-                max_tokens=req.max_tokens,
-                temperature=req.temperature,
-            ):
-                parts.append(delta)
-                yield StreamEvent(event="delta", data={"text": delta})
-        except Exception as exc:
-            logger.error("chat_stream_failed", extra={"error_type": type(exc).__name__})
-            yield StreamEvent(
-                event="error",
-                data={"code": "provider_error", "message": "Streaming response failed"},
-            )
+        stream_failed = False
+        async for event in self._stream_llm_deltas(req, self._build_messages(req, passages), parts):
+            stream_failed = event.event == "error"
+            yield event
+        if stream_failed:
             return
 
         full_answer = "".join(parts)
-        citations, unverified_ids = _ground_citations(passages, full_answer)
-
-        yield StreamEvent(
-            event="citations",
-            data={
-                "citations": [c.model_dump(mode="json") for c in citations],
-                "unverified_citation_ids": unverified_ids,
-                "search_keywords": keywords,
-            },
-        )
-        medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
-        persisted = self._persist_turn(principal, req, conversation_id, full_answer)
-        yield StreamEvent(
-            event="done",
-            data={
-                "persisted": persisted,
-                "latency_ms": int((time.monotonic() - started) * 1000),
-                "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
-                "capability_warnings": search_warnings + capability_warnings,
-            },
+        yield _build_citations_event(passages, full_answer, keywords)
+        yield await self._build_done_event(
+            req, principal, (conversation_id, started), (full_answer, search_warnings)
         )

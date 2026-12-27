@@ -1,0 +1,2 @@
+[bandit]
+exclude = tests,*/tests/*,.venv,*/.venv/*,graphify-out,*/graphify-out/*,.qlty,*/.qlty/*,src/clinicalgpt/static/vendor,*/src/clinicalgpt/static/vendor/*

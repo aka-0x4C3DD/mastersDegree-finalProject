@@ -33,22 +33,30 @@ def _row_to_record(rec: VectorRecord) -> dict[str, Any]:
     }
 
 
+def _optional_text(row: dict[str, Any], key: str) -> str | None:
+    """Return stripped non-empty string value from a row dictionary, or None."""
+    value = str(row.get(key, "") or "").strip()
+    return value or None
+
+
+def _distance_to_score(row: dict[str, Any]) -> float:
+    """Convert a LanceDB distance value into a bounded [0, 1] similarity score."""
+    raw_dist = float(row.get("_distance", 0.0) or 0.0)
+    return round(1.0 / (1.0 + max(0.0, raw_dist)), 6)
+
+
 def _row_to_passage(row: dict[str, Any]) -> RetrievedPassage:
     """Convert a LanceDB query result row back into a RetrievedPassage."""
-    raw_dist = float(row.get("_distance", 0.0) or 0.0)
-    score = round(1.0 / (1.0 + max(0.0, raw_dist)), 6)
     raw_year = int(row.get("published_year", 0) or 0)
-    raw_pmid = str(row.get("pmid", "") or "").strip()
-    raw_doi = str(row.get("doi", "") or "").strip()
     return RetrievedPassage(
         id=str(row["id"]),
         title=str(row["title"]),
         content=str(row["content"]),
         source_type=SourceType(str(row["source_type"])),
-        url=parse_source_url(str(row.get("url", "") or "")),
-        pmid=raw_pmid or None,
-        doi=raw_doi or None,
-        score=score,
+        url=parse_source_url(_optional_text(row, "url") or ""),
+        pmid=_optional_text(row, "pmid"),
+        doi=_optional_text(row, "doi"),
+        score=_distance_to_score(row),
         published_year=raw_year if 1800 <= raw_year <= 2100 else None,
     )
 

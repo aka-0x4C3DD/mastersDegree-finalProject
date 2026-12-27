@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from clinicalgpt.services.parsers.text_parser import ParseError
@@ -19,6 +20,17 @@ class ParsedJSON:
     warnings: list[str] = field(default_factory=list)
 
 
+def _iter_json_children(current: object) -> list[object]:
+    """Return direct dict or list children of a parsed JSON container."""
+    if isinstance(current, dict):
+        items: Iterable[object] = current.values()
+    elif isinstance(current, list):
+        items = current
+    else:
+        return []
+    return [child for child in items if isinstance(child, (dict, list))]
+
+
 def _check_depth(value: object, max_depth: int) -> None:
     """Iteratively enforce a maximum container nesting depth on parsed JSON."""
     stack: list[tuple[object, int]] = [(value, 0)]
@@ -26,12 +38,7 @@ def _check_depth(value: object, max_depth: int) -> None:
         current, depth = stack.pop()
         if depth > max_depth:
             raise ParseError(f"JSON nesting exceeds maximum depth of {max_depth}")
-        if isinstance(current, dict):
-            stack.extend(
-                (child, depth + 1) for child in current.values() if isinstance(child, (dict, list))
-            )
-        elif isinstance(current, list):
-            stack.extend((child, depth + 1) for child in current if isinstance(child, (dict, list)))
+        stack.extend((child, depth + 1) for child in _iter_json_children(current))
 
 
 def parse_json_bytes(
