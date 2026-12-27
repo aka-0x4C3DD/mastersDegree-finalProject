@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from clinicalgpt.api.deps import get_chat_service
@@ -32,6 +32,14 @@ async def post_chat(
     chat_service: ChatService = Depends(get_chat_service),  # noqa: B008
 ) -> ChatResponse | StreamingResponse:
     """Process a structured clinical education chat turn (JSON or SSE stream)."""
+    try:
+        chat_service.validate_showcase_input(body)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
     req_id = get_request_id()
 
     if body.stream:

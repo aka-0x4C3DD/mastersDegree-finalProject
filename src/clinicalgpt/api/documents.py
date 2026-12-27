@@ -29,6 +29,12 @@ async def upload_document(
     document_service: DocumentService = Depends(get_document_service),  # noqa: B008
 ) -> DocumentAnalysisResponse:
     """Validate and process an uploaded PDF, image, TXT, CSV, JSON, or optional Office file."""
+    if settings.showcase_mode and not settings.showcase_allow_uploads:
+        await file.close()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Document uploads are disabled in public showcase mode",
+        )
     max_bytes = settings.upload.max_bytes
     chunks: list[bytes] = []
     total = 0

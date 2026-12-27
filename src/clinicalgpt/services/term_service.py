@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 from clinicalgpt.providers.base import BioNERProvider
 from clinicalgpt.schemas.medical_terms import MedicalEntity, TermsResponse
+from clinicalgpt.security.clinical_safety import detect_obvious_phi_markers
 
 
 def deduplicate_entities(entities: Sequence[MedicalEntity]) -> list[MedicalEntity]:
@@ -29,9 +30,10 @@ def deduplicate_entities(entities: Sequence[MedicalEntity]) -> list[MedicalEntit
 class TermService:
     """Orchestrates BioNERProvider extraction with normalization and span deduplication."""
 
-    def __init__(self, bioner: BioNERProvider) -> None:
+    def __init__(self, bioner: BioNERProvider, *, showcase_mode: bool = False) -> None:
         """Initialize the term service with the backing BioNER provider."""
         self._bioner = bioner
+        self._showcase_mode = showcase_mode
 
     async def extract_entities(self, text: str) -> list[MedicalEntity]:
         """Extract and deduplicate biomedical entities from non-blank text."""
@@ -42,6 +44,11 @@ class TermService:
 
     async def analyze(self, text: str, *, request_id: str | None = None) -> TermsResponse:
         """Run entity extraction and wrap results in a TermsResponse payload."""
+        if self._showcase_mode and detect_obvious_phi_markers(text):
+            raise ValueError(
+                "Real patient identifiers (PHI) are prohibited in showcase mode; "
+                "use synthetic data only."
+            )
         rid = request_id or uuid.uuid4().hex
         entities = await self.extract_entities(text)
         return TermsResponse(

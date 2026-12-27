@@ -78,6 +78,7 @@ class ProviderRegistry:
     embedding: EmbeddingProvider
     reranker: RerankerProvider | None
     phi_safe_local: bool = True
+    showcase_simulated: bool = False
     _extra_closers: list[object] = field(default_factory=list)
 
     async def probe_health(self) -> dict[str, ProviderHealth]:
@@ -116,16 +117,23 @@ class ProviderRegistry:
                     await res
 
 
-def build_mock_registry(*, ready: bool = True) -> ProviderRegistry:
+def build_mock_registry(
+    *,
+    ready: bool = True,
+    phi_safe_local: bool = True,
+    showcase_simulated: bool = False,
+) -> ProviderRegistry:
     """Build deterministic zero-network/zero-GPU mock registry."""
+    backend_mode = "mock_fallback" if showcase_simulated else "mock"
     return ProviderRegistry(
-        llm=MockLLMProvider(ready=ready),
+        llm=MockLLMProvider(ready=ready, backend_mode=backend_mode),
         ocr=MockDocumentOCRProvider(ready=ready),
         vision=MockMedicalVisionProvider(ready=ready),
         bioner=MockBioNERProvider(ready=ready),
         embedding=MockEmbeddingProvider(ready=ready),
         reranker=MockRerankerProvider(ready=ready),
-        phi_safe_local=True,
+        phi_safe_local=phi_safe_local,
+        showcase_simulated=showcase_simulated,
     )
 
 
@@ -342,9 +350,17 @@ def build_provider_registry(settings: Settings) -> ProviderRegistry:
     if settings.execution_mode == ExecutionMode.MOCK:
         return build_mock_registry()
 
+    hf_token = _secret_str_or_none(settings.hf_token)
+    if (
+        settings.showcase_mode
+        and settings.showcase_mock_fallback
+        and settings.execution_mode == ExecutionMode.HF_ROUTER
+        and hf_token is None
+    ):
+        return build_mock_registry(phi_safe_local=False, showcase_simulated=True)
+
     profile = _load_profile(settings)
     entries = _resolve_profile_entries(settings, profile)
-    hf_token = _secret_str_or_none(settings.hf_token)
     if settings.execution_mode in {ExecutionMode.HF_ROUTER, ExecutionMode.HF_ENDPOINT}:
         return _build_remote_hf_registry(settings, entries, hf_token=hf_token)
     return _build_local_registry(settings, profile, entries, hf_token=hf_token)

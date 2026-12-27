@@ -225,6 +225,7 @@ _UPLOAD_FIELD_MAP: tuple[_FieldMapping, ...] = (
     ("upload_max_image_pixels", "max_image_pixels", False),
     ("upload_max_csv_rows", "max_csv_rows", False),
     ("upload_max_json_depth", "max_json_depth", False),
+    ("upload_max_text_chars", "max_text_chars", False),
 )
 
 _OIDC_FIELD_MAP: tuple[_FieldMapping, ...] = (
@@ -320,10 +321,36 @@ def _enforce_persistence_posture(settings: Settings) -> None:
         )
 
 
+_SHOWCASE_UPLOAD_LIMITS: tuple[tuple[str, int], ...] = (
+    ("max_bytes", 1_048_576),
+    ("max_pdf_pages", 5),
+    ("max_image_pixels", 4_000_000),
+    ("max_csv_rows", 500),
+    ("max_text_chars", 20_000),
+)
+
+
+def _enforce_showcase_posture(settings: Settings) -> None:
+    """Enforce ephemeral-only persistence and strict upload ceilings in showcase mode."""
+    if not settings.showcase_mode:
+        return
+    if settings.chat_persistence.enabled:
+        raise ValueError("chat_persistence.enabled=True is prohibited when showcase_mode=True")
+    if not settings.showcase_allow_uploads:
+        return
+    for field_name, ceiling in _SHOWCASE_UPLOAD_LIMITS:
+        actual = getattr(settings.upload, field_name)
+        if actual > ceiling:
+            raise ValueError(
+                f"upload.{field_name}={actual} exceeds showcase_mode ceiling of {ceiling}"
+            )
+
+
 def _enforce_fail_closed_posture(settings: Settings) -> None:
-    """Enforce fail-closed host, debug, OIDC, and encrypted persistence invariants."""
+    """Enforce fail-closed host, debug, OIDC, persistence, and showcase invariants."""
     _enforce_bind_and_auth_posture(settings)
     _enforce_persistence_posture(settings)
+    _enforce_showcase_posture(settings)
 
 
 class Settings(BaseSettings):
@@ -352,6 +379,11 @@ class Settings(BaseSettings):
 
     lancedb_path: Path = Path("lancedb_data")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    showcase_mode: bool = False
+    showcase_allow_uploads: bool = False
+    showcase_max_tokens: int = Field(default=512, ge=64, le=1024)
+    showcase_mock_fallback: bool = True
 
     auth_mode: AuthMode = AuthMode.LOCAL_LOOPBACK
     security: SecurityConfig = Field(default_factory=SecurityConfig)
@@ -387,6 +419,7 @@ class Settings(BaseSettings):
     upload_max_image_pixels: int | None = None
     upload_max_csv_rows: int | None = None
     upload_max_json_depth: int | None = None
+    upload_max_text_chars: int | None = None
     oidc_issuer_url: str | None = None
     oidc_client_id: str | None = None
     oidc_client_secret: SecretStr | None = None

@@ -190,8 +190,8 @@ class OIDCClient:
         if not isinstance(doc, dict):
             raise OIDCError("OIDC discovery document must be an object")
 
-        reported_issuer = str(doc.get("issuer", "")).rstrip("/")
-        if reported_issuer != issuer:
+        raw_reported_issuer = str(doc.get("issuer", ""))
+        if raw_reported_issuer.rstrip("/") != issuer:
             raise OIDCError("OIDC discovery issuer mismatch")
 
         auth_ep = self._validate_endpoint_host(str(doc.get("authorization_endpoint", "")))
@@ -199,7 +199,7 @@ class OIDCClient:
         jwks_uri = self._validate_endpoint_host(str(doc.get("jwks_uri", "")))
 
         discovery = OIDCDiscovery(
-            issuer=reported_issuer,
+            issuer=raw_reported_issuer,
             authorization_endpoint=auth_ep,
             token_endpoint=token_ep,
             jwks_uri=jwks_uri,

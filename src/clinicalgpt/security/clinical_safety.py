@@ -68,6 +68,26 @@ _CITATION_REF_RE = re.compile(
 )
 _PMID_REF_RE = re.compile(r"PMID[:\s]*(\d{1,12})", re.IGNORECASE)
 
+_PHI_MARKER_PATTERNS: dict[str, re.Pattern[str]] = {
+    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    "mrn": re.compile(
+        r"\b(?:mrn|medical\s+record\s*(?:number|no|#)|patient\s+id)\s*"
+        r"(?:[:=#]\s*[A-Za-z0-9-]{4,}|(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,})",
+        re.IGNORECASE,
+    ),
+    "dob": re.compile(r"\b(?:dob|date\s+of\s+birth)\s*[:=]\s*\d", re.IGNORECASE),
+    "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+    "phone": re.compile(
+        r"\b(?:phone|tel(?:ephone)?|mobile|cell)\s*[:=#]?\s*(?:\+?(?:\d|\(\d)[\d\s().-]{5,}\d)\b",
+        re.IGNORECASE,
+    ),
+}
+
+
+def detect_obvious_phi_markers(text: str) -> list[str]:
+    """Detect direct personal identifier markers (SSN, MRN, DOB, email, phone) in text."""
+    return [name for name, pattern in _PHI_MARKER_PATTERNS.items() if pattern.search(text)]
+
 
 def detect_emergency_red_flags(text: str) -> list[str]:
     """Deterministically detect emergency red-flag symptom categories in user text."""

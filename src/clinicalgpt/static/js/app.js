@@ -321,16 +321,33 @@ async function checkServerReadiness() {
     }
 }
 
+function updateShowcaseBanner(isShowcase, isSimulated) {
+    if (!isShowcase || !els.remoteModeBanner) {
+        return;
+    }
+    els.remoteModeBanner.classList.remove('d-none');
+    const bannerText = document.getElementById('remote-mode-banner-text');
+    if (bannerText) {
+        bannerText.textContent = isSimulated
+            ? 'Public showcase mode is active (simulated mock fallback; no live HF token). Ephemeral session — use synthetic non-PHI data only.'
+            : 'Public showcase mode is active. Remote inference receives prompts and attached context. Ephemeral session — use synthetic non-PHI data only.';
+    }
+}
+
 function updateHealthLabels(info) {
     if (info.version) {
         els.appVersion.replaceChildren(createIcon('fas fa-info-circle me-1'), document.createTextNode('ClinicalGPT v' + String(info.version)));
     }
     if (info.execution_mode || info.model_profile) {
-        const runtime = String(info.execution_mode || 'local') + ' · ' + String(info.model_profile || 'default');
+        const suffix = info.simulated_fallback ? ' (simulated)' : '';
+        const runtime = String(info.execution_mode || 'local') + ' · ' + String(info.model_profile || 'default') + suffix;
         els.runtimeInfo.replaceChildren(createIcon('fas fa-microchip me-1'), document.createTextNode(runtime));
     }
-    if (info.phi_safe_local === false) {
+    if (info.phi_safe_local === false || info.showcase_mode) {
         els.remoteModeBanner.classList.remove('d-none');
+    }
+    if (info.showcase_mode) {
+        updateShowcaseBanner(true, Boolean(info.simulated_fallback));
     }
 }
 
@@ -349,6 +366,7 @@ async function loadHealthInfo() {
 }
 
 function applyLoadedAuthSession(data) {
+    const isShowcase = Boolean(data.showcase_mode);
     state.auth = {
         authenticated: Boolean(data.authenticated),
         auth_mode: String(data.auth_mode || 'local_loopback'),
@@ -358,10 +376,12 @@ function applyLoadedAuthSession(data) {
         persistence_available: Boolean(data.persistence_available),
         persistence_opt_in: false,
         csrf_token: data.csrf_token ? String(data.csrf_token) : null,
+        showcase_mode: isShowcase,
     };
     // Always keep Save History unchecked by default on boot.
     els.saveHistoryToggle.checked = false;
     applyAuthAndRoleUI();
+    updateShowcaseBanner(isShowcase, Boolean(state.capabilities && state.capabilities.simulated_fallback));
 }
 
 function resetUnauthenticatedSession() {

@@ -455,7 +455,7 @@ def _build_runtime_dependencies(
 
 def _build_app_services(settings: Settings, deps: _RuntimeDependencies) -> _AppServices:
     """Construct domain services wired onto app.state."""
-    term_service = TermService(deps.providers.bioner)
+    term_service = TermService(deps.providers.bioner, showcase_mode=settings.showcase_mode)
     is_remote_mode = not deps.providers.phi_safe_local
     document_service = DocumentService(
         upload_config=settings.upload,
@@ -463,6 +463,7 @@ def _build_app_services(settings: Settings, deps: _RuntimeDependencies) -> _AppS
         vision_provider=deps.providers.vision,
         term_service=term_service,
         is_remote_mode=is_remote_mode,
+        showcase_mode=settings.showcase_mode,
     )
     chat_service = ChatService(
         llm=deps.providers.llm,
@@ -472,6 +473,9 @@ def _build_app_services(settings: Settings, deps: _RuntimeDependencies) -> _AppS
         persistence_config=settings.chat_persistence,
         is_remote_mode=is_remote_mode,
         search_web_default=settings.retrieval.search_web_default,
+        showcase_mode=settings.showcase_mode,
+        showcase_max_tokens=settings.showcase_max_tokens,
+        showcase_mock_fallback=settings.showcase_mock_fallback,
     )
     return _AppServices(
         term_service=term_service,

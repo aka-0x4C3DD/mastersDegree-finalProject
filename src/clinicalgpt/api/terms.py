@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from clinicalgpt.api.deps import get_term_service
 from clinicalgpt.schemas.auth import Role
@@ -25,4 +25,10 @@ async def extract_terms(
     term_service: TermService = Depends(get_term_service),  # noqa: B008
 ) -> TermsResponse:
     """Extract normalized biomedical entities via configured BioNERProvider."""
-    return await term_service.analyze(body.text, request_id=get_request_id())
+    try:
+        return await term_service.analyze(body.text, request_id=get_request_id())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

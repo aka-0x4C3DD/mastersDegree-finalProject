@@ -37,5 +37,7 @@ class CapabilitiesResponse(BaseModel):
     persistence_enabled: bool
     search_web_default: bool
     phi_safe_local: bool
+    showcase_mode: bool = False
+    simulated_fallback: bool = False
     roles_available: list[str] = Field(default_factory=list)
     provider_status: dict[str, dict[str, object]] = Field(default_factory=dict)

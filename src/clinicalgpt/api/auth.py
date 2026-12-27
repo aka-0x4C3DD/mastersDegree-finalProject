@@ -42,6 +42,7 @@ async def auth_me(
             persistence_available=False,
             persistence_opt_in=False,
             csrf_token=None,
+            showcase_mode=settings.showcase_mode,
         )
 
     session = get_optional_session(request)
@@ -50,6 +51,7 @@ async def auth_me(
             authenticated=False,
             auth_mode=settings.auth_mode.value,
             persistence_available=settings.chat_persistence.enabled,
+            showcase_mode=settings.showcase_mode,
         )
     return AuthSessionResponse(
         authenticated=True,
@@ -60,6 +62,7 @@ async def auth_me(
         persistence_available=settings.chat_persistence.enabled,
         persistence_opt_in=session.persistence_opt_in,
         csrf_token=session.csrf_token,
+        showcase_mode=settings.showcase_mode,
     )
 
 

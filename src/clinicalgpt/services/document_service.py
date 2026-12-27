@@ -23,9 +23,10 @@ from clinicalgpt.schemas.documents import (
     ModalityPrediction,
 )
 from clinicalgpt.schemas.medical_terms import MedicalEntity
-from clinicalgpt.security.clinical_safety import build_safety_banner
+from clinicalgpt.security.clinical_safety import build_safety_banner, detect_obvious_phi_markers
 from clinicalgpt.security.logging import get_logger
 from clinicalgpt.security.uploads import (
+    UploadValidationError,
     private_temp_dir,
     validate_upload,
     write_private_temp_file,
@@ -84,6 +85,7 @@ class DocumentService:
         vision_provider: MedicalVisionProvider | None = None,
         term_service: TermService | None = None,
         is_remote_mode: bool = False,
+        showcase_mode: bool = False,
     ) -> None:
         """Initialize the document ingestion service with config and optional providers."""
         self._config = upload_config
@@ -91,6 +93,7 @@ class DocumentService:
         self._vision = vision_provider
         self._terms = term_service
         self._is_remote_mode = is_remote_mode
+        self._showcase_mode = showcase_mode
 
     def _ingest_txt(self, data: bytes, doc_prefix: str) -> _ExtractedContent:
         """Parse UTF-8 plain text bytes into bounded text and chunks."""
@@ -251,6 +254,11 @@ class DocumentService:
             allow_office=is_office_extra_installed(),
         )
         content = await self._ingest_by_extension(validated.extension, validated.data, rid[:8])
+        if self._showcase_mode and detect_obvious_phi_markers(content.text):
+            raise UploadValidationError(
+                "Real patient identifiers (PHI) are prohibited in showcase mode; "
+                "use synthetic data only."
+            )
         medical_terms = await self._extract_terms_safely(content.text, content.warnings)
 
         # Preserve deduplicated warnings in order

@@ -55,3 +55,4 @@ class AuthSessionResponse(BaseModel):
     persistence_available: bool = False
     persistence_opt_in: bool = False
     csrf_token: str | None = None
+    showcase_mode: bool = False
