@@ -1,0 +1,257 @@
+name: Deploy Hugging Face Space Showcase
+
+on:
+  push:
+    branches: ["main-alt"]
+    paths:
+      - "deploy/hf-space/**"
+      - "src/clinicalgpt/**"
+      - "models.toml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - ".github/workflows/deploy-hf-space.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "deploy-hf-space"
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight Secrets & Variables Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_deploy: ${{ steps.check.outputs.should_deploy }}
+
+    steps:
+      - name: Validate required Hugging Face Space credentials
+        id: check
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          OIDC_ISSUER: ${{ vars.CLINICALGPT_OIDC_ISSUER_URL }}
+          OIDC_CLIENT_ID: ${{ vars.CLINICALGPT_OIDC_CLIENT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          missing=()
+          [ -z "${HF_TOKEN:-}" ] && missing+=("secrets.HF_TOKEN")
+          [ -z "${HF_SPACE_ID:-}" ] && missing+=("vars.HF_SPACE_ID")
+          [ -z "${OIDC_ISSUER:-}" ] && missing+=("vars.CLINICALGPT_OIDC_ISSUER_URL")
+          [ -z "${OIDC_CLIENT_ID:-}" ] && missing+=("vars.CLINICALGPT_OIDC_CLIENT_ID")
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Hugging Face Space Deployment Skipped"
+              echo ""
+              echo "Missing required configuration:"
+              for item in "${missing[@]}"; do
+                echo "- \`${item}\`"
+              done
+              echo ""
+              echo "See \`docs/showcase-deployment.md\` to provision free-tier Hugging Face Space and Auth0 OIDC credentials."
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "ERROR: Missing required Space deployment configuration: ${missing[*]}" >&2
+              exit 1
+            fi
+            exit 0
+          fi
+
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+
+  deploy-space:
+    name: Stage, Push & Verify Hugging Face Space
+    needs: preflight
+    if: needs.preflight.outputs.should_deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    environment:
+      name: huggingface-space
+      url: ${{ steps.deploy.outputs.space_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - name: Sync locked runtime dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Stage and verify secret-free Space bundle
+        run: |
+          BUNDLE_DIR="/tmp/hf-space-bundle"
+          rm -rf "$BUNDLE_DIR"
+          mkdir -p "$BUNDLE_DIR"
+
+          cp deploy/hf-space/Dockerfile "$BUNDLE_DIR/Dockerfile"
+          cp deploy/hf-space/README.md "$BUNDLE_DIR/README.md"
+          cp pyproject.toml uv.lock .python-version models.toml "$BUNDLE_DIR/"
+          cp LICENSE LICENSE-APACHE NOTICE THIRD_PARTY_NOTICES.md "$BUNDLE_DIR/"
+          cp -R src "$BUNDLE_DIR/src"
+
+          find "$BUNDLE_DIR" \( -name "__pycache__" -o -name "*.pyc" -o -name ".env*" \) -exec rm -rf {} +
+
+          uv run --no-sync python - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          bundle = Path("/tmp/hf-space-bundle")
+          secret_re = re.compile(r"(?:hf_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+          for file_path in bundle.rglob("*"):
+              if not file_path.is_file():
+                  continue
+              if file_path.name.startswith(".env"):
+                  print(f"ERROR: Forbidden env file in bundle: {file_path}", file=sys.stderr)
+                  sys.exit(1)
+              try:
+                  text = file_path.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              if secret_re.search(text):
+                  print(f"ERROR: Potential secret detected in bundle: {file_path}", file=sys.stderr)
+                  sys.exit(1)
+          print("Staged Space bundle verified clean (zero secrets or .env files).")
+          PY
+
+      - name: Push bundle to Hugging Face Space & verify live endpoints
+        id: deploy
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+          OIDC_ISSUER: ${{ vars.CLINICALGPT_OIDC_ISSUER_URL }}
+          OIDC_CLIENT_ID: ${{ vars.CLINICALGPT_OIDC_CLIENT_ID }}
+          OIDC_CLIENT_SECRET: ${{ secrets.CLINICALGPT_OIDC_CLIENT_SECRET }}
+          OIDC_ROLES_CLAIM: ${{ vars.CLINICALGPT_OIDC_ROLES_CLAIM }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          uv run --no-sync python - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          import re
+          import sys
+          import time
+          from pathlib import Path
+
+          import httpx
+          from huggingface_hub import HfApi
+
+          token = os.environ["HF_TOKEN"]
+          space_id = os.environ["HF_SPACE_ID"].strip()
+          oidc_issuer = os.environ["OIDC_ISSUER"].strip()
+          oidc_client_id = os.environ["OIDC_CLIENT_ID"].strip()
+          oidc_client_secret = os.environ.get("OIDC_CLIENT_SECRET", "").strip()
+          oidc_roles_claim = os.environ.get("OIDC_ROLES_CLAIM", "").strip() or "roles"
+          source_sha = os.environ.get("SOURCE_SHA", "main-alt")[:12]
+
+          api = HfApi(token=token)
+          api.create_repo(
+              repo_id=space_id,
+              repo_type="space",
+              space_sdk="docker",
+              space_hardware="cpu-basic",
+              exist_ok=True,
+          )
+
+          info = api.space_info(repo_id=space_id)
+          subdomain = getattr(info, "subdomain", None)
+          if not subdomain:
+              owner, name = space_id.split("/", 1)
+              subdomain = re.sub(r"[^a-z0-9-]", "-", f"{owner}-{name}".lower())
+          space_host = f"{subdomain}.hf.space"
+          space_url = f"https://{space_host}"
+
+          variables = {
+              "CLINICALGPT_OIDC_ISSUER_URL": oidc_issuer,
+              "CLINICALGPT_OIDC_CLIENT_ID": oidc_client_id,
+              "CLINICALGPT_OIDC_REDIRECT_URI": f"{space_url}/api/v1/auth/callback",
+              "CLINICALGPT_OIDC_ROLES_CLAIM": oidc_roles_claim,
+              "CLINICALGPT_ALLOWED_HOSTS": json.dumps([space_host, "127.0.0.1", "localhost"]),
+              "CLINICALGPT_ALLOWED_ORIGINS": json.dumps([space_url]),
+              "CLINICALGPT_RATE_LIMIT_RPM": "20",
+          }
+          for key, value in variables.items():
+              api.add_space_variable(repo_id=space_id, key=key, value=value)
+
+          api.add_space_secret(repo_id=space_id, key="HF_TOKEN", value=token)
+          if oidc_client_secret:
+              api.add_space_secret(
+                  repo_id=space_id,
+                  key="CLINICALGPT_OIDC_CLIENT_SECRET",
+                  value=oidc_client_secret,
+              )
+
+          api.upload_folder(
+              repo_id=space_id,
+              repo_type="space",
+              folder_path="/tmp/hf-space-bundle",
+              delete_patterns=["**/*"],
+              commit_message=f"Deploy ClinicalGPT showcase ({source_sha})",
+          )
+
+          deadline = time.monotonic() + 900.0
+          while time.monotonic() < deadline:
+              runtime = api.get_space_runtime(repo_id=space_id)
+              stage = str(getattr(runtime, "stage", ""))
+              print(f"Space runtime stage: {stage}")
+              if stage == "RUNNING":
+                  break
+              if stage in {"BUILD_ERROR", "RUNTIME_ERROR", "CONFIG_ERROR"}:
+                  print(f"ERROR: Space failed to start (stage={stage})", file=sys.stderr)
+                  sys.exit(1)
+              time.sleep(15)
+          else:
+              print("ERROR: Timed out waiting for Hugging Face Space RUNNING stage", file=sys.stderr)
+              sys.exit(1)
+
+          with httpx.Client(timeout=20.0, follow_redirects=False) as client:
+              live_resp = client.get(f"{space_url}/api/v1/health/live")
+              live_resp.raise_for_status()
+
+              me_resp = client.get(f"{space_url}/api/v1/auth/me")
+              me_resp.raise_for_status()
+              me_data = me_resp.json()
+              if me_data.get("authenticated") is not False or me_data.get("auth_mode") != "oidc":
+                  print(f"ERROR: Unexpected /api/v1/auth/me payload: {me_data}", file=sys.stderr)
+                  sys.exit(1)
+
+              ready_resp = client.get(f"{space_url}/api/v1/health/ready")
+              ready_resp.raise_for_status()
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"space_url={space_url}\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(
+                      "## Hugging Face Space Deployed\n\n"
+                      f"- **Space URL:** {space_url}\n"
+                      "- **Auth mode:** `oidc` (`authenticated: false` for anonymous visitors)\n"
+                      "- **Showcase mode:** `true` (ephemeral only, uploads disabled, PHI rejection active)\n"
+                  )
+          PY

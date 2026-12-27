@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>ClinicalGPT — Dual-Layer Capability Showcase</title>
+    <link rel="stylesheet" href="./vendor/bootstrap/css/bootstrap.min.css">
+    <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="./css/showcase.css">
+</head>
+<body class="bg-light">
+    <header class="showcase-navbar sticky-top">
+        <nav class="container py-2 d-flex flex-wrap align-items-center justify-content-between gap-2" aria-label="Primary Navigation">
+            <a class="navbar-brand d-flex align-items-center gap-2 text-decoration-none fw-bold" href="#top">
+                <i class="fas fa-heartbeat text-primary" aria-hidden="true"></i>
+                <span>ClinicalGPT Showcase</span>
+                <span class="badge text-bg-primary-subtle text-primary-emphasis border border-primary-subtle fw-semibold">main-alt</span>
+            </a>
+            <div class="d-flex flex-wrap align-items-center gap-3 small">
+                <a class="nav-link-item" href="#cases-section">Clinical Cases</a>
+                <a class="nav-link-item" href="#documents-section">Document Demos</a>
+                <a class="nav-link-item" href="#architecture-section">Architecture</a>
+                <a class="nav-link-item" href="#backend-section">Live Space (Layer 2)</a>
+                <a class="btn btn-sm btn-outline-primary" href="https://github.com/aka-0x4C3DD/mastersDegree-finalProject/tree/main-alt" target="_blank" rel="noopener noreferrer">
+                    <i class="fab fa-github me-1" aria-hidden="true"></i>Repository
+                </a>
+            </div>
+        </nav>
+        <div class="clinical-disclaimer-bar" role="note" aria-label="Clinical safety disclaimer">
+            <div class="container d-flex align-items-center gap-2">
+                <i class="fas fa-exclamation-triangle flex-shrink-0" aria-hidden="true"></i>
+                <span>
+                    <strong>Education and research only — not medical advice, diagnosis, or treatment.</strong>
+                    All cases and files here are synthetic and de-identified. Zero persistent browser storage is used (tab memory only; cleared on reload).
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <main id="top" class="pb-5">
+        <!-- Hero & Dual-Layer Overview -->
+        <section class="hero-section py-4 py-lg-5 border-bottom">
+            <div class="container">
+                <div class="row g-4 align-items-center">
+                    <div class="col-lg-7">
+                        <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill hero-pill small mb-3">
+                            <i class="fas fa-shield-alt text-success" aria-hidden="true"></i>
+                            <span>Static Public Showcase (Layer 1) · ₹0 Budget · Zero Auth Required</span>
+                        </div>
+                        <h1 class="display-6 fw-bold mb-3">
+                            Privacy-First Medical AI Research Pipeline
+                        </h1>
+                        <p class="lead text-body-secondary mb-4">
+                            Explore recorded ClinicalGPT outputs across SHA-pinned local and remote inference profiles, inspect deterministic safety guardrails and document OCR pipelines, and verify the fail-closed OIDC backend architecture.
+                        </p>
+                        <div class="d-flex flex-wrap gap-2">
+                            <a class="btn btn-primary" href="#cases-section">
+                                <i class="fas fa-stethoscope me-1" aria-hidden="true"></i>Explore Clinical Cases
+                            </a>
+                            <a class="btn btn-outline-secondary" href="#documents-section">
+                                <i class="fas fa-file-medical me-1" aria-hidden="true"></i>Try Document Inspector
+                            </a>
+                            <a class="btn btn-outline-dark" href="#architecture-section">
+                                <i class="fas fa-project-diagram me-1" aria-hidden="true"></i>Security Boundaries
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-5">
+                        <div class="card shadow-sm border-primary-subtle">
+                            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                                <span class="fw-semibold">
+                                    <i class="fas fa-server text-primary me-2" aria-hidden="true"></i>Dual-Layer Deployment Status
+                                </span>
+                                <span class="badge text-bg-success">₹0 / mo</span>
+                            </div>
+                            <div class="card-body small">
+                                <div class="mb-3 pb-2 border-bottom">
+                                    <div class="fw-semibold text-primary mb-1">
+                                        <i class="fas fa-globe me-1" aria-hidden="true"></i>Layer 1 — GitHub Pages (This Site)
+                                    </div>
+                                    <p class="text-body-secondary mb-0">
+                                        Public, static, zero-auth showcase built from <code>showcase/</code> with self-hosted Bootstrap, Font Awesome, Marked, and DOMPurify.
+                                    </p>
+                                </div>
+                                <div class="mb-3">
+                                    <div class="fw-semibold text-success mb-1">
+                                        <i class="fas fa-lock me-1" aria-hidden="true"></i>Layer 2 — Hugging Face Space Backend
+                                    </div>
+                                    <p class="text-body-secondary mb-2">
+                                        Free-tier Docker Space (<code>cpu-basic</code>) enforcing <code>CLINICALGPT_AUTH_MODE=oidc</code> (PKCE S256), non-PHI <code>hf_router</code> inference, PHI marker rejection, disabled uploads by default, and clearly labelled <code>mock</code> fallback when inference is unavailable.
+                                    </p>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <a class="btn btn-sm btn-outline-success" href="#backend-section">
+                                            <i class="fas fa-info-circle me-1" aria-hidden="true"></i>Layer 2 Guardrails
+                                        </a>
+                                        <a class="btn btn-sm btn-outline-secondary" href="https://github.com/aka-0x4C3DD/mastersDegree-finalProject/blob/main-alt/docs/showcase-deployment.md" target="_blank" rel="noopener noreferrer">
+                                            <i class="fas fa-book me-1" aria-hidden="true"></i>Deployment Guide
+                                        </a>
+                                    </div>
+                                </div>
+                                <div class="text-muted">
+                                    <i class="fas fa-check-circle text-success me-1" aria-hidden="true"></i>
+                                    <span id="dataset-meta-status">Loading curated synthetic dataset...</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Section 1: Interactive Synthetic Clinical Cases -->
+        <section id="cases-section" class="py-4 py-lg-5">
+            <div class="container">
+                <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+                    <div>
+                        <h2 class="h3 fw-bold mb-1">
+                            <i class="fas fa-notes-medical text-primary me-2" aria-hidden="true"></i>Synthetic Clinical Cases &amp; Recorded Outputs
+                        </h2>
+                        <p class="text-body-secondary mb-0">
+                            Select a de-identified educational scenario and switch between recorded execution profiles (<code>local_8_16gb_haidef</code>, <code>remote_hf_router</code>, and deterministic <code>mock</code>).
+                        </p>
+                    </div>
+                    <span class="badge text-bg-light border">Sanitized via Marked + DOMPurify</span>
+                </div>
+
+                <div id="cases-load-error" class="alert alert-danger d-none" role="alert"></div>
+
+                <div class="row g-4">
+                    <div class="col-lg-4">
+                        <div class="list-group shadow-sm" id="case-selector-list" role="tablist" aria-label="Synthetic clinical cases"></div>
+                    </div>
+
+                    <div class="col-lg-8">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div>
+                                    <span id="active-case-category" class="badge text-bg-primary-subtle text-primary-emphasis me-2">Scenario</span>
+                                    <span id="active-case-complexity" class="badge text-bg-light border">Pipeline</span>
+                                </div>
+                                <div id="profile-switcher" class="btn-group btn-group-sm" role="group" aria-label="Execution profile selector"></div>
+                            </div>
+                            <div class="card-body">
+                                <h3 id="active-case-title" class="h5 fw-bold mb-2">Select a clinical scenario</h3>
+                                <div class="prompt-box p-3 rounded mb-3">
+                                    <div class="small fw-semibold text-primary mb-1">
+                                        <i class="fas fa-comment-medical me-1" aria-hidden="true"></i>Synthetic User Prompt
+                                    </div>
+                                    <p id="active-case-prompt" class="mb-2"></p>
+                                    <div id="active-case-note" class="small text-muted"></div>
+                                </div>
+
+                                <div id="active-output-emergency" class="alert alert-danger d-none" role="alert"></div>
+                                <div id="active-output-remote-warn" class="alert alert-warning d-none" role="note"></div>
+
+                                <div id="active-output-meta" class="model-meta-bar d-flex flex-wrap align-items-center gap-2 small text-muted pb-2 mb-3 border-bottom"></div>
+
+                                <div id="active-output-markdown" class="markdown-body mb-3"></div>
+
+                                <div id="active-output-warnings" class="mb-3"></div>
+                                <div id="active-output-terms" class="mb-3"></div>
+                                <div id="active-output-citations"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Section 2: Interactive Document Processing & Client-Side Inspector -->
+        <section id="documents-section" class="py-4 py-lg-5 bg-white border-top border-bottom">
+            <div class="container">
+                <div class="mb-4">
+                    <h2 class="h3 fw-bold mb-1">
+                        <i class="fas fa-file-medical-alt text-success me-2" aria-hidden="true"></i>Document-Processing &amp; OCR Demonstrations
+                    </h2>
+                    <p class="text-body-secondary mb-0">
+                        Inspect pre-loaded <code>.txt</code>, <code>.csv</code>, <code>.json</code>, and hybrid <code>pypdfium2</code> + Granite Docling OCR outputs, or test a synthetic text file strictly in browser memory.
+                    </p>
+                </div>
+
+                <div class="row g-4">
+                    <!-- Pre-loaded pipeline demos -->
+                    <div class="col-lg-7">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-light">
+                                <div id="doc-demo-tabs" class="nav nav-pills nav-fill gap-1" role="tablist" aria-label="Pre-loaded document demos"></div>
+                            </div>
+                            <div class="card-body">
+                                <div id="doc-demo-ocr-banner" class="alert alert-warning d-none" role="note"></div>
+                                <div id="doc-demo-stats" class="doc-stat-grid mb-3"></div>
+                                <div class="mb-3">
+                                    <div class="small fw-semibold text-muted mb-1">Pipeline Summary</div>
+                                    <p id="doc-demo-summary" class="small mb-0"></p>
+                                </div>
+                                <div id="doc-demo-warnings" class="mb-3"></div>
+                                <div class="mb-3">
+                                    <div class="small fw-semibold text-muted mb-1">Extracted / Parsed Output</div>
+                                    <pre id="doc-demo-preview" class="code-preview p-2 rounded border small mb-0"></pre>
+                                </div>
+                                <div id="doc-demo-table-wrap" class="mb-3"></div>
+                                <div id="doc-demo-chunks" class="mb-3"></div>
+                                <div id="doc-demo-terms"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Client-side in-memory inspector -->
+                    <div class="col-lg-5">
+                        <div class="card shadow-sm h-100 border-success-subtle">
+                            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                                <span class="fw-semibold">
+                                    <i class="fas fa-microscope text-success me-2" aria-hidden="true"></i>In-Memory Synthetic File Inspector
+                                </span>
+                                <span class="badge text-bg-success-subtle text-success-emphasis border border-success-subtle">Zero Upload</span>
+                            </div>
+                            <div class="card-body d-flex flex-column">
+                                <p class="small text-body-secondary">
+                                    Reads <code>.txt</code>, <code>.csv</code>, or <code>.json</code> files up to 1 MiB strictly in tab memory using <code>file.text()</code>. Nothing leaves your browser, nothing is stored, and reloading clears everything.
+                                </p>
+                                <div class="mb-3">
+                                    <label for="local-file-input" class="form-label small fw-semibold">Choose a synthetic file:</label>
+                                    <input class="form-control form-control-sm" type="file" id="local-file-input" accept=".txt,.csv,.json">
+                                </div>
+                                <div class="d-flex gap-2 mb-3">
+                                    <button id="load-sample-txt-btn" type="button" class="btn btn-sm btn-outline-primary">
+                                        <i class="fas fa-flask me-1" aria-hidden="true"></i>Test Synthetic Snippet
+                                    </button>
+                                    <button id="clear-inspector-btn" type="button" class="btn btn-sm btn-outline-secondary">
+                                        <i class="fas fa-eraser me-1" aria-hidden="true"></i>Clear
+                                    </button>
+                                </div>
+                                <div id="inspector-phi-alert" class="alert alert-danger small d-none" role="alert"></div>
+                                <div id="inspector-status" class="small text-muted mb-2">No file loaded in tab memory.</div>
+                                <div id="inspector-metrics" class="doc-stat-grid mb-2"></div>
+                                <pre id="inspector-output" class="code-preview p-2 rounded border small flex-grow-1 mb-0">Select a synthetic .txt, .csv, or .json file to inspect bounds, structure, and client-side PHI marker checks.</pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Section 3: Screenshots & Dual-Layer Architecture SVG -->
+        <section id="architecture-section" class="py-4 py-lg-5">
+            <div class="container">
+                <div class="mb-4">
+                    <h2 class="h3 fw-bold mb-1">
+                        <i class="fas fa-layer-group text-primary me-2" aria-hidden="true"></i>Application Interface &amp; Dual-Layer Security Architecture
+                    </h2>
+                    <p class="text-body-secondary mb-0">
+                        Verified FastAPI UI capture and static inline SVG security boundary diagram (zero external Mermaid CDN scripts).
+                    </p>
+                </div>
+
+                <div class="row g-4 mb-4">
+                    <div class="col-lg-6">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white fw-semibold">
+                                <i class="fas fa-desktop text-primary me-2" aria-hidden="true"></i>ClinicalGPT FastAPI Interface (Mock Mode Capture)
+                            </div>
+                            <div class="card-body">
+                                <img src="./assets/clinicalgpt.png" class="img-fluid rounded border mb-2" alt="ClinicalGPT FastAPI web interface in mock mode showing the persistent safety banner, ephemeral session notice, sample queries, and search switch disabled">
+                                <p class="small text-muted mb-0">
+                                    Self-hosted Bootstrap 5.3.9 + Font Awesome 7.3.1 + Marked 18.4.2 + DOMPurify 3.5.2 verified via SHA-384 manifest under strict <code>script-src 'self'</code> CSP.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white fw-semibold">
+                                <i class="fas fa-shield-alt text-success me-2" aria-hidden="true"></i>Dual-Layer Security &amp; Inference Boundary Diagram
+                            </div>
+                            <div class="card-body d-flex align-items-center justify-content-center">
+                                <svg class="arch-svg w-100" viewBox="0 0 680 390" role="img" aria-label="Dual-layer ClinicalGPT showcase architecture separating static GitHub Pages from the OIDC-authenticated Hugging Face Space backend">
+                                    <title>Dual-Layer ClinicalGPT Architecture</title>
+                                    <rect x="12" y="12" width="656" height="106" rx="10" class="svg-box-layer1"></rect>
+                                    <text x="28" y="38" class="svg-title-blue">Layer 1: Public GitHub Pages Showcase (Zero Auth · Static Only · ₹0)</text>
+                                    <rect x="28" y="52" width="190" height="50" rx="6" class="svg-node"></rect>
+                                    <text x="123" y="75" text-anchor="middle" class="svg-label">Static UI + cases.json</text>
+                                    <text x="123" y="92" text-anchor="middle" class="svg-sub">Self-hosted vendor assets</text>
+                                    <rect x="245" y="52" width="190" height="50" rx="6" class="svg-node"></rect>
+                                    <text x="340" y="75" text-anchor="middle" class="svg-label">Recorded Model Outputs</text>
+                                    <text x="340" y="92" text-anchor="middle" class="svg-sub">MedGemma · Qwen · Mock</text>
+                                    <rect x="462" y="52" width="190" height="50" rx="6" class="svg-node"></rect>
+                                    <text x="557" y="75" text-anchor="middle" class="svg-label">Tab-Only File Inspector</text>
+                                    <text x="557" y="92" text-anchor="middle" class="svg-sub">Zero storage · Zero upload</text>
+
+                                    <line x1="340" y1="118" x2="340" y2="146" class="svg-arrow"></line>
+                                    <text x="352" y="137" class="svg-sub">Optional link (Auth0 / OIDC PKCE S256 required)</text>
+
+                                    <rect x="12" y="148" width="656" height="230" rx="10" class="svg-box-layer2"></rect>
+                                    <text x="28" y="174" class="svg-title-green">Layer 2: Hugging Face Space Backend (Chainguard Non-Root UID 65532 · Free cpu-basic)</text>
+
+                                    <rect x="28" y="190" width="190" height="64" rx="6" class="svg-node"></rect>
+                                    <text x="123" y="213" text-anchor="middle" class="svg-label">OIDC + CSRF + Rate Limit</text>
+                                    <text x="123" y="230" text-anchor="middle" class="svg-sub">Fail-closed 0.0.0.0 bind</text>
+                                    <text x="123" y="245" text-anchor="middle" class="svg-sub">__Host- Strict cookies · 20 RPM</text>
+
+                                    <rect x="245" y="190" width="190" height="64" rx="6" class="svg-node"></rect>
+                                    <text x="340" y="213" text-anchor="middle" class="svg-label">Showcase Guardrails</text>
+                                    <text x="340" y="230" text-anchor="middle" class="svg-sub">PHI Marker Reject (HTTP 400)</text>
+                                    <text x="340" y="245" text-anchor="middle" class="svg-sub">Persistence Off · Uploads 403</text>
+
+                                    <rect x="462" y="190" width="190" height="64" rx="6" class="svg-node"></rect>
+                                    <text x="557" y="213" text-anchor="middle" class="svg-label">SafeEgressClient</text>
+                                    <text x="557" y="230" text-anchor="middle" class="svg-sub">HTTPS 443 Allowlist + DNS Pin</text>
+                                    <text x="557" y="245" text-anchor="middle" class="svg-sub">search_web=false default</text>
+
+                                    <rect x="92" y="286" width="225" height="68" rx="6" class="svg-node-accent"></rect>
+                                    <text x="204" y="311" text-anchor="middle" class="svg-label">Live HF Router (Non-PHI)</text>
+                                    <text x="204" y="328" text-anchor="middle" class="svg-sub">Qwen3.5-9B · OpenMed NER</text>
+                                    <text x="204" y="344" text-anchor="middle" class="svg-sub">512-token cap · HF_TOKEN secret</text>
+
+                                    <rect x="364" y="286" width="225" height="68" rx="6" class="svg-node-warn"></rect>
+                                    <text x="476" y="311" text-anchor="middle" class="svg-label">Simulated Mock Fallback</text>
+                                    <text x="476" y="328" text-anchor="middle" class="svg-sub">mock/clinicalgpt-llm</text>
+                                    <text x="476" y="344" text-anchor="middle" class="svg-sub">Clearly labelled if router offline</text>
+
+                                    <line x1="340" y1="254" x2="204" y2="286" class="svg-arrow"></line>
+                                    <line x1="340" y1="254" x2="476" y2="286" class="svg-arrow"></line>
+                                </svg>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="arch-highlights-grid" class="row g-3"></div>
+            </div>
+        </section>
+
+        <!-- Section 4: Layer 2 Hugging Face Space Backend Card -->
+        <section id="backend-section" class="py-4 bg-white border-top">
+            <div class="container">
+                <div class="card border-success-subtle shadow-sm">
+                    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <h2 class="h5 fw-bold mb-0">
+                            <i class="fas fa-cloud text-success me-2" aria-hidden="true"></i>Layer 2: Live Hugging Face Space Backend Architecture
+                        </h2>
+                        <span class="badge text-bg-light border">HF Free Tier (cpu-basic · 48h sleep)</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3 small">
+                            <div class="col-md-4">
+                                <div class="fw-semibold mb-1">
+                                    <i class="fas fa-user-shield text-primary me-1" aria-hidden="true"></i>OIDC Authentication Required
+                                </div>
+                                <p class="text-body-secondary mb-0">
+                                    Enforces <code>CLINICALGPT_AUTH_MODE=oidc</code> with Authorization Code + PKCE (<code>S256</code>), JWKS validation, trailing-slash Auth0 compatibility, and <code>__Host-</code> cookies over Space HTTPS.
+                                </p>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="fw-semibold mb-1">
+                                    <i class="fas fa-microchip text-success me-1" aria-hidden="true"></i>hf_router + Mock Fallback
+                                </div>
+                                <p class="text-body-secondary mb-0">
+                                    Uses <code>remote_hf_router</code> (non-PHI queries only, <code>max_tokens &lt;= 512</code>) when <code>HF_TOKEN</code> is configured, and gracefully presents clearly labelled <code>mock/clinicalgpt-llm</code> output if inference is unavailable.
+                                </p>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="fw-semibold mb-1">
+                                    <i class="fas fa-ban text-danger me-1" aria-hidden="true"></i>Strict Zero-Cost &amp; Abuse Controls
+                                </div>
+                                <p class="text-body-secondary mb-0">
+                                    Prohibits conversation persistence, disables document uploads by default (HTTP 403), rejects PHI marker patterns eagerly (HTTP 400), and rate-limits at 20 requests/min per forwarded client IP.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="py-4 border-top bg-white small text-muted">
+        <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <strong>ClinicalGPT (<code>main-alt</code>)</strong> · Dual-licensed under CC0-1.0 &amp; Apache-2.0
+            </div>
+            <div class="d-flex flex-wrap gap-3">
+                <a class="text-decoration-none" href="https://github.com/aka-0x4C3DD/mastersDegree-finalProject/blob/main-alt/docs/showcase-deployment.md" target="_blank" rel="noopener noreferrer">Showcase Deployment Docs</a>
+                <a class="text-decoration-none" href="https://github.com/aka-0x4C3DD/mastersDegree-finalProject/blob/main-alt/docs/security-model.md" target="_blank" rel="noopener noreferrer">Security Model</a>
+                <a class="text-decoration-none" href="https://github.com/aka-0x4C3DD/mastersDegree-finalProject/blob/main-alt/docs/clinical-safety.md" target="_blank" rel="noopener noreferrer">Clinical Safety</a>
+            </div>
+        </div>
+    </footer>
+
+    <script src="./vendor/marked/marked.min.js" defer></script>
+    <script src="./vendor/dompurify/purify.min.js" defer></script>
+    <script src="./vendor/bootstrap/js/bootstrap.bundle.min.js" defer></script>
+    <script type="module" src="./js/showcase.js"></script>
+</body>
+</html>

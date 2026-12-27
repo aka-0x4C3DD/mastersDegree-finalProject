@@ -14,7 +14,7 @@
 [![Container on main-alt](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/container.yml/badge.svg?branch=main-alt&event=push)](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/container.yml?query=branch%3Amain-alt)
 [![Security on main-alt](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/security.yml/badge.svg?branch=main-alt&event=push)](https://github.com/aka-0x4C3DD/mastersDegree-finalProject/actions/workflows/security.yml?query=branch%3Amain-alt)
 
-[Quick start](#quick-start) · [Using the app](#using-the-app) · [Architecture](#system-architecture) · [Models](#models-and-execution) · [Privacy](#privacy-and-history) · [API](#api-reference) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
+[Showcase](#showcase-and-live-demo) · [Quick start](#quick-start) · [Using the app](#using-the-app) · [Architecture](#system-architecture) · [Models](#models-and-execution) · [Privacy](#privacy-and-history) · [API](#api-reference) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -22,6 +22,15 @@
 
 > [!WARNING]
 > **Education and research only.** Use synthetic examples and keep patient data out. ClinicalGPT has no clinical clearance. Never rely on it for diagnosis, dosing, treatment or emergency decisions. Read the [clinical safety guide](docs/clinical-safety.md) before use.
+
+## Showcase and live demo
+
+ClinicalGPT provides a zero-cost (`₹0`) dual-layer showcase deployed from `main-alt`:
+
+- **Layer 1 — Public GitHub Pages Showcase (No Auth):** Explore synthetic clinical cases, recorded `local_8_16gb_haidef` / `remote_hf_router` / `mock` outputs, document/OCR pipeline demos, an in-memory-only synthetic file inspector, and security boundary diagrams at **[aka-0x4c3dd.github.io/mastersDegree-finalProject](https://aka-0x4c3dd.github.io/mastersDegree-finalProject/)** (built from [`showcase/`](showcase/index.html) via [`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
+- **Layer 2 — Hugging Face Space Backend (`OIDC` + `hf_router` + `mock` Fallback):** Hardened free-tier (`cpu-basic`, 48h sleep) Docker Space enforcing `CLINICALGPT_AUTH_MODE=oidc`, `CLINICALGPT_SHOWCASE_MODE=true` (no persistence, uploads disabled by default, eager PHI-marker rejection, 20 RPM limit, 512-token cap), non-PHI `hf_router` inference, and clearly labelled `mock` fallback via [`.github/workflows/deploy-hf-space.yml`](.github/workflows/deploy-hf-space.yml).
+
+Read the [showcase deployment guide](docs/showcase-deployment.md) for Auth0 free-tier OIDC setup, required GitHub Actions secrets/variables, and guardrail details.
 
 ## Quick start
 
@@ -413,6 +422,7 @@ uv run --no-sync python scripts/check-browser.py --live-local
 ## Documentation and license
 
 - [Architecture](docs/architecture.md) — component flow, package layout, document and retrieval pipeline
+- [Showcase deployment](docs/showcase-deployment.md) — Layer 1 GitHub Pages showcase and Layer 2 free-tier Hugging Face Space (`OIDC` + `hf_router` + `mock`)
 - [Deployment modes](docs/deployment-modes.md) — Modes A/B/C, model profiles, OIDC setup and hardened containers
 - [Packaging and distribution](docs/packaging-and-distribution.md) — layered packaging, single-command bootstrap, wheel/SBOM/checksum staging, update and uninstall
 - [AI agent setup](docs/ai-agent-setup.md) — sanitized MCP/skill templates, `.gitar/`/Copilot/Graphify rules and secret-hygiene boundaries

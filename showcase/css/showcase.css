@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* ClinicalGPT Dual-Layer Public Showcase Stylesheet */
+
+:root {
+  --cg-primary: #0b5ed7;
+  --cg-primary-soft: rgba(11, 94, 215, 0.08);
+  --cg-secondary: #146c43;
+  --cg-secondary-soft: rgba(20, 108, 67, 0.1);
+  --cg-border: #d9e2ec;
+  --cg-surface: #ffffff;
+  --cg-muted: #52606d;
+  --cg-text: #1f2933;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: var(--cg-text);
+}
+
+.showcase-navbar {
+  background-color: var(--cg-surface);
+  border-bottom: 1px solid var(--cg-border);
+}
+
+.nav-link-item {
+  color: var(--cg-muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.nav-link-item:hover,
+.nav-link-item:focus-visible {
+  color: var(--cg-primary);
+  text-decoration: underline;
+}
+
+.clinical-disclaimer-bar {
+  background-color: #fff3cd;
+  color: #5c4300;
+  border-top: 1px solid #ffecb5;
+  padding: 0.45rem 0;
+  font-size: 0.84rem;
+}
+
+.hero-section {
+  background: linear-gradient(180deg, #f8fbff 0%, #f8f9fa 100%);
+}
+
+.hero-pill {
+  background-color: var(--cg-surface);
+  border: 1px solid var(--cg-border);
+  font-weight: 600;
+}
+
+.prompt-box {
+  background-color: #f8fafc;
+  border: 1px solid var(--cg-border);
+  border-left: 4px solid var(--cg-primary);
+}
+
+.model-meta-bar {
+  min-height: 1.75rem;
+}
+
+.model-meta-badge {
+  display: inline-block;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  background-color: var(--cg-secondary-soft);
+  color: var(--cg-secondary);
+  font-weight: 600;
+}
+
+.markdown-body {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.markdown-body h3,
+.markdown-body h4 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0.85rem;
+  margin-bottom: 0.4rem;
+}
+
+.markdown-body h3:first-child {
+  margin-top: 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 1.25rem;
+  margin-bottom: 0.65rem;
+}
+
+.markdown-body code {
+  background-color: #f1f5f9;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.88em;
+}
+
+.term-chip {
+  display: inline-block;
+  font-size: 0.76rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background-color: var(--cg-secondary-soft);
+  color: var(--cg-secondary);
+  border: 1px solid rgba(20, 108, 67, 0.25);
+}
+
+.citation-card {
+  background-color: #f8fafc;
+  border: 1px solid var(--cg-border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.doc-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.5rem;
+}
+
+.doc-stat-tile {
+  background-color: #f8fafc;
+  border: 1px solid var(--cg-border);
+  border-radius: 6px;
+  padding: 0.45rem 0.65rem;
+}
+
+.doc-stat-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--cg-muted);
+}
+
+.doc-stat-value {
+  font-size: 0.88rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.code-preview {
+  background-color: #f8fafc;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.8rem;
+}
+
+.case-btn.active {
+  background-color: var(--cg-primary-soft);
+  color: var(--cg-text);
+  border-color: rgba(11, 94, 215, 0.35);
+}
+
+/* Static inline SVG diagram classes (zero inline style attributes) */
+.arch-svg {
+  height: auto;
+  max-height: 390px;
+}
+
+.svg-box-layer1 {
+  fill: #f0f6ff;
+  stroke: #0b5ed7;
+  stroke-width: 1.5;
+}
+
+.svg-box-layer2 {
+  fill: #f1f9f4;
+  stroke: #146c43;
+  stroke-width: 1.5;
+}
+
+.svg-node {
+  fill: #ffffff;
+  stroke: #cbd5e1;
+  stroke-width: 1.25;
+}
+
+.svg-node-accent {
+  fill: #ffffff;
+  stroke: #0b5ed7;
+  stroke-width: 1.5;
+}
+
+.svg-node-warn {
+  fill: #fffbeb;
+  stroke: #d97706;
+  stroke-width: 1.5;
+}
+
+.svg-arrow {
+  stroke: #475569;
+  stroke-width: 1.5;
+}
+
+.svg-title-blue {
+  fill: #0b5ed7;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.svg-title-green {
+  fill: #146c43;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.svg-label {
+  fill: #1f2933;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.svg-sub {
+  fill: #52606d;
+  font-size: 10.5px;
+}
