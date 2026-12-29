@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import tarfile
 import zipfile
@@ -131,6 +130,9 @@ def test_source_date_epoch_and_container_skip(monkeypatch: pytest.MonkeyPatch) -
     skipped = mod._handle_container_option(REPO_ROOT, with_container=True)
     assert skipped["runtime"] is None and "skipped" in skipped["status"]
 
+    with pytest.raises(ValueError, match="Disallowed executable"):
+        mod._run_command(["/bin/rm", "-rf", "/"])
+
 
 def test_package_release_main_and_smoke_wheel_with_mocked_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -179,11 +181,11 @@ def test_package_release_main_and_smoke_wheel_with_mocked_subprocess(
         elif exe_name == "uv" and cmd_list[1] == "pip" and "--offline" in cmd_list:
             raise subprocess.CalledProcessError(1, cmd_list, stderr="offline cache miss")
         elif exe_name == "clinicalgpt" and cmd_list[1] == "doctor":
-            return CompletedProcess(cmd_list, 0, stdout="models.toml:    OK\n", stderr="")
+            return CompletedProcess(["mock"], 0, stdout="models.toml:    OK\n", stderr="")
         elif exe_name == "clinicalgpt" and cmd_list[1] == "smoke":
-            return CompletedProcess(cmd_list, 0, stdout="llm_ready: True\n", stderr="")
+            return CompletedProcess(["mock"], 0, stdout="llm_ready: True\n", stderr="")
 
-        return CompletedProcess(cmd_list, 0, stdout="", stderr="")
+        return CompletedProcess(["mock"], 0, stdout="", stderr="")
 
     monkeypatch.setattr(mod.shutil, "which", fake_which)
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
@@ -225,7 +227,7 @@ def test_install_wheel_without_uv_uses_venv_pip(
     ) -> subprocess.CompletedProcess[str]:
         del cwd, env, check, capture_output, text
         recorded.append([str(part) for part in cmd])
-        return CompletedProcess(list(cmd), 0, stdout="", stderr="")
+        return CompletedProcess(["mock"], 0, stdout="", stderr="")
 
     monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
@@ -249,9 +251,8 @@ def _run_bootstrap(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ) if env is None else dict(env)
-    bash_exe = shutil.which("bash") or "/bin/bash"
     return subprocess.run(  # noqa: S603
-        [bash_exe, str(BOOTSTRAP_SCRIPT), *args],
+        ["/usr/bin/env", "bash", str(BOOTSTRAP_SCRIPT), *args],
         cwd=cwd or REPO_ROOT,
         env=run_env,
         capture_output=True,

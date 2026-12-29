@@ -69,6 +69,11 @@ __all__ = [
 ]
 
 
+_ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
+    {"uv", "podman", "docker", "python", "python3", "pip", "pip3", "clinicalgpt"}
+)
+
+
 def _resolve_executable(name: str) -> str:
     """Resolve an executable name via PATH or raise RuntimeError when unavailable."""
     resolved = shutil.which(name)
@@ -87,6 +92,8 @@ def _run_command(
     if not cmd:
         raise ValueError("Command sequence must not be empty")
     exe = cmd[0] if Path(cmd[0]).is_absolute() else _resolve_executable(cmd[0])
+    if Path(exe).name not in _ALLOWED_EXECUTABLES and exe != sys.executable:
+        raise ValueError(f"Disallowed executable for release packaging: {exe}")
     resolved_cmd = [exe, *cmd[1:]]
     try:
         # Executable resolved via shutil.which / absolute path; shell=False enforced.
@@ -382,8 +389,10 @@ def _smoke_test_wheel(wheel_path: Path, reqs_path: Path | None) -> None:
             "assert (pkg / 'static' / 'vendor' / 'vendor-manifest.json').is_file(); "
             "assert defaults.load_models_manifest().default_profile == 'local_8_16gb_haidef'"
         )
+        probe_script = work_dir / "_smoke_probe.py"
+        probe_script.write_text(probe_code + "\n", encoding="utf-8")
         _run_command(
-            [str(venv_python), "-c", probe_code, str(venv_dir)],
+            [str(venv_python), str(probe_script), str(venv_dir)],
             cwd=work_dir,
             env=base_env,
         )

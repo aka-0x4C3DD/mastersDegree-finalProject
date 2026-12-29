@@ -120,14 +120,19 @@ def _run_drift_python(
         )
         env = dict(os.environ)
         env.pop("GITHUB_STEP_SUMMARY", None)
-        return subprocess.run(  # noqa: S603
-            [sys.executable, "-c", patched_body, "online"],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        probe_script = tmp_path / "_drift_probe.py"
+        probe_script.write_text(patched_body, encoding="utf-8")
+        try:
+            return subprocess.run(  # noqa: S603
+                ["/usr/bin/env", sys.executable, str(probe_script), "online"],
+                cwd=tmp_path,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            probe_script.unlink(missing_ok=True)
     finally:
         server.shutdown()
         server.server_close()
