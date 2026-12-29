@@ -78,7 +78,8 @@ _PHI_MARKER_PATTERNS: dict[str, re.Pattern[str]] = {
     "dob": re.compile(r"\b(?:dob|date\s+of\s+birth)\s*[:=]\s*\d", re.IGNORECASE),
     "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
     "phone": re.compile(
-        r"\b(?:phone|tel(?:ephone)?|mobile|cell)\s*[:=#]?\s*(?:\+?(?:\d|\(\d)[\d\s().-]{5,}\d)\b",
+        r"\b(?:phone|tel(?:ephone)?|mobile|cell)"
+        r"(?:\s*[:=#]\s*|\s+)(?:\+?\d|\(\d)[\d .()-]{5,24}\d\b",
         re.IGNORECASE,
     ),
 }
