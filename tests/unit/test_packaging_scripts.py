@@ -12,6 +12,7 @@ import tarfile
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
+from subprocess import CompletedProcess
 from types import ModuleType
 
 import pytest
@@ -178,13 +179,11 @@ def test_package_release_main_and_smoke_wheel_with_mocked_subprocess(
         elif exe_name == "uv" and cmd_list[1] == "pip" and "--offline" in cmd_list:
             raise subprocess.CalledProcessError(1, cmd_list, stderr="offline cache miss")
         elif exe_name == "clinicalgpt" and cmd_list[1] == "doctor":
-            return subprocess.CompletedProcess(
-                cmd_list, 0, stdout="models.toml:    OK\n", stderr=""
-            )
+            return CompletedProcess(cmd_list, 0, stdout="models.toml:    OK\n", stderr="")
         elif exe_name == "clinicalgpt" and cmd_list[1] == "smoke":
-            return subprocess.CompletedProcess(cmd_list, 0, stdout="llm_ready: True\n", stderr="")
+            return CompletedProcess(cmd_list, 0, stdout="llm_ready: True\n", stderr="")
 
-        return subprocess.CompletedProcess(cmd_list, 0, stdout="", stderr="")
+        return CompletedProcess(cmd_list, 0, stdout="", stderr="")
 
     monkeypatch.setattr(mod.shutil, "which", fake_which)
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
@@ -226,7 +225,7 @@ def test_install_wheel_without_uv_uses_venv_pip(
     ) -> subprocess.CompletedProcess[str]:
         del cwd, env, check, capture_output, text
         recorded.append([str(part) for part in cmd])
-        return subprocess.CompletedProcess(list(cmd), 0, stdout="", stderr="")
+        return CompletedProcess(list(cmd), 0, stdout="", stderr="")
 
     monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
     monkeypatch.setattr(mod.subprocess, "run", fake_run)

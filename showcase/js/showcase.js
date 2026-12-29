@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ClinicalGPT Layer 1 Static Showcase — Zero-Storage, CSP-Safe ES2022 Module.
 
-const MAX_INSPECTOR_BYTES = 1048576;
-const MAX_INSPECTOR_CHARS = 20000;
-const ALLOWED_INSPECTOR_EXTS = new Set(['.txt', '.csv', '.json']);
-const FORBIDDEN_MARKDOWN_TAGS = [
-    'script', 'iframe', 'style', 'object', 'embed', 'form', 'svg',
-    'math', 'img', 'input', 'button', 'select', 'textarea', 'link', 'meta', 'base',
-];
-const FORBIDDEN_MARKDOWN_SELECTOR = FORBIDDEN_MARKDOWN_TAGS.join(', ');
-
-const SAMPLE_SYNTHETIC_TEXT = [
-    'Synthetic Study Note — Code ALPHA-47',
-    'Assessment: Controlled hypertension, fasting glucose 138 mg/dL, HbA1c 7.4%.',
-    'Plan: Educational review of lifestyle habits and repeat lab panel in 3 months.',
-].join('\n');
+import { createMarkedParser, renderSafeMarkdownWithParser, safeUrl } from './markdown-safety.js';
+import { bindInspectorEvents, createIcon, el, renderStatGrid } from './inspector.js';
 
 const state = {
     dataset: null,
@@ -24,109 +12,8 @@ const state = {
     markedParser: null,
 };
 
-function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) {
-        node.className = className;
-    }
-    if (text !== undefined && text !== null) {
-        node.textContent = String(text);
-    }
-    return node;
-}
-
-function createIcon(classes) {
-    const icon = el('i', classes);
-    icon.setAttribute('aria-hidden', 'true');
-    return icon;
-}
-
-function configureMarked() {
-    if (!window.marked) {
-        state.markedParser = null;
-        return;
-    }
-    if (typeof window.marked.Marked === 'function') {
-        state.markedParser = new window.marked.Marked({ breaks: true, gfm: true });
-    } else if (typeof window.marked.parse === 'function') {
-        state.markedParser = window.marked;
-    }
-}
-
-function hasHttpOrRelativeScheme(trimmed) {
-    if (trimmed.startsWith('//')) {
-        return false;
-    }
-    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
-    return !hasScheme || /^https?:\/\//i.test(trimmed);
-}
-
-function safeUrl(rawUrl) {
-    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-    if (!trimmed || !hasHttpOrRelativeScheme(trimmed)) {
-        return null;
-    }
-    try {
-        const parsed = new URL(trimmed, window.location.origin);
-        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
-    } catch {
-        return null;
-    }
-}
-
-function sanitizeRenderedLinks(container) {
-    container.querySelectorAll('a').forEach((anchor) => {
-        const validated = safeUrl(anchor.getAttribute('href'));
-        anchor.removeAttribute('target');
-        anchor.removeAttribute('rel');
-        if (!validated) {
-            anchor.removeAttribute('href');
-        } else {
-            anchor.setAttribute('href', validated);
-            anchor.setAttribute('target', '_blank');
-            anchor.setAttribute('rel', 'noopener noreferrer');
-        }
-    });
-    container.querySelectorAll(FORBIDDEN_MARKDOWN_SELECTOR).forEach((node) => node.remove());
-    container.querySelectorAll('*').forEach((node) => {
-        node.removeAttribute('style');
-        for (const attr of Array.from(node.attributes)) {
-            if (attr.name.toLowerCase().startsWith('on')) {
-                node.removeAttribute(attr.name);
-            }
-        }
-    });
-}
-
-function renderSafeMarkdown(container, markdownText) {
-    const text = typeof markdownText === 'string' ? markdownText : '';
-    const parser = state.markedParser || window.marked;
-    const ready = Boolean(
-        parser && typeof parser.parse === 'function' && window.DOMPurify && typeof window.DOMPurify.sanitize === 'function'
-    );
-    if (!ready) {
-        container.textContent = text;
-        return;
-    }
-    const parsedMarkup = parser.parse(text);
-    const cleanFragment = window.DOMPurify.sanitize(parsedMarkup, {
-        USE_PROFILES: { html: true },
-        ALLOWED_URI_REGEXP: /^https?:\/\//i,
-        FORBID_TAGS: FORBIDDEN_MARKDOWN_TAGS,
-        FORBID_ATTR: ['style', 'srcset', 'formaction', 'xlink:href'],
-        RETURN_DOM_FRAGMENT: true,
-    });
-    container.replaceChildren(cleanFragment);
-    sanitizeRenderedLinks(container);
-}
-
-function renderStatGrid(container, items) {
-    container.replaceChildren();
-    items.forEach(([label, value]) => {
-        const tile = el('div', 'doc-stat-tile');
-        tile.append(el('div', 'doc-stat-label', label), el('div', 'doc-stat-value', value));
-        container.appendChild(tile);
-    });
+function setElementText(elementId, value, fallback) {
+    document.getElementById(elementId).textContent = value || fallback;
 }
 
 function renderTermChips(container, terms, headingLabel) {
@@ -143,6 +30,31 @@ function renderTermChips(container, terms, headingLabel) {
     container.appendChild(wrap);
 }
 
+function buildCitationTitleNode(cite) {
+    const label = cite.title || cite.id;
+    const linkHref = safeUrl(cite.url);
+    if (!linkHref) {
+        return el('span', 'fw-semibold', label);
+    }
+    const anchor = el('a', 'fw-semibold text-decoration-none', label);
+    anchor.href = linkHref;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    return anchor;
+}
+
+function buildCitationMetaLine(cite) {
+    const parts = [cite.source_type];
+    if (cite.pmid) {
+        parts.push('PMID: ' + cite.pmid);
+    }
+    if (cite.doi) {
+        parts.push('DOI: ' + cite.doi);
+    }
+    parts.push(cite.verified ? 'Verified' : 'Unverified');
+    return parts.join(' · ');
+}
+
 function renderCitations(container, citations) {
     container.replaceChildren();
     if (!Array.isArray(citations) || citations.length === 0) {
@@ -153,25 +65,7 @@ function renderCitations(container, citations) {
     const list = el('div', 'd-flex flex-column gap-2');
     citations.forEach((cite) => {
         const card = el('div', 'citation-card');
-        const linkHref = safeUrl(cite.url);
-        if (linkHref) {
-            const anchor = el('a', 'fw-semibold text-decoration-none', cite.title || cite.id);
-            anchor.href = linkHref;
-            anchor.target = '_blank';
-            anchor.rel = 'noopener noreferrer';
-            card.appendChild(anchor);
-        } else {
-            card.appendChild(el('span', 'fw-semibold', cite.title || cite.id));
-        }
-        const metaParts = [cite.source_type];
-        if (cite.pmid) {
-            metaParts.push('PMID: ' + cite.pmid);
-        }
-        if (cite.doi) {
-            metaParts.push('DOI: ' + cite.doi);
-        }
-        metaParts.push(cite.verified ? 'Verified' : 'Unverified');
-        card.appendChild(el('div', 'small text-muted mt-1', metaParts.join(' · ')));
+        card.append(buildCitationTitleNode(cite), el('div', 'small text-muted mt-1', buildCitationMetaLine(cite)));
         if (cite.excerpt) {
             card.appendChild(el('div', 'small mt-1', cite.excerpt));
         }
@@ -217,28 +111,42 @@ function renderCapabilityWarnings(container, warnings) {
     container.appendChild(box);
 }
 
-function renderActiveOutput() {
+function getActiveCase() {
     const cases = state.dataset.clinical_cases || [];
-    const activeCase = cases[state.activeCaseIndex];
-    if (!activeCase) {
-        return;
-    }
+    return cases[state.activeCaseIndex] || null;
+}
+
+function getActiveOutput(activeCase) {
     const outputs = activeCase.recorded_outputs || [];
-    const output = outputs[state.activeProfileIndex] || outputs[0];
+    return outputs[state.activeProfileIndex] || outputs[0] || null;
+}
+
+function renderOutputMeta(output) {
+    const modelId = output.model_id || 'ClinicalGPT';
+    const profile = output.profile || 'default';
+    const mode = output.mode || 'recorded';
+    const latency = String(output.latency_ms || 0) + ' ms';
+    document.getElementById('active-output-meta').replaceChildren(
+        el('span', 'model-meta-badge', modelId),
+        el('span', '', 'Profile: ' + profile),
+        el('span', '', 'Mode: ' + mode),
+        el('span', '', 'Latency: ' + latency)
+    );
+}
+
+function renderActiveOutput() {
+    const activeCase = getActiveCase();
+    const output = activeCase ? getActiveOutput(activeCase) : null;
     if (!output) {
         return;
     }
     renderSafetyNotices(output);
-
-    const metaEl = document.getElementById('active-output-meta');
-    metaEl.replaceChildren(
-        el('span', 'model-meta-badge', output.model_id || 'ClinicalGPT'),
-        el('span', '', 'Profile: ' + (output.profile || 'default')),
-        el('span', '', 'Mode: ' + (output.mode || 'recorded')),
-        el('span', '', 'Latency: ' + String(output.latency_ms || 0) + ' ms')
+    renderOutputMeta(output);
+    renderSafeMarkdownWithParser(
+        document.getElementById('active-output-markdown'),
+        output.answer_markdown || '',
+        state.markedParser
     );
-
-    renderSafeMarkdown(document.getElementById('active-output-markdown'), output.answer_markdown || '');
     renderCapabilityWarnings(document.getElementById('active-output-warnings'), output.capability_warnings);
     renderTermChips(document.getElementById('active-output-terms'), output.medical_terms, 'Detected Biomedical Entities (BioNER)');
     renderCitations(document.getElementById('active-output-citations'), output.citations);
@@ -261,16 +169,15 @@ function renderProfileSwitcher(outputs) {
 }
 
 function renderActiveCase() {
-    const cases = state.dataset.clinical_cases || [];
-    const activeCase = cases[state.activeCaseIndex];
+    const activeCase = getActiveCase();
     if (!activeCase) {
         return;
     }
-    document.getElementById('active-case-category').textContent = activeCase.category || 'Scenario';
-    document.getElementById('active-case-complexity').textContent = activeCase.complexity || 'Pipeline';
-    document.getElementById('active-case-title').textContent = activeCase.title || '';
-    document.getElementById('active-case-prompt').textContent = activeCase.prompt || '';
-    document.getElementById('active-case-note').textContent = activeCase.synthetic_note || '';
+    setElementText('active-case-category', activeCase.category, 'Scenario');
+    setElementText('active-case-complexity', activeCase.complexity, 'Pipeline');
+    setElementText('active-case-title', activeCase.title, '');
+    setElementText('active-case-prompt', activeCase.prompt, '');
+    setElementText('active-case-note', activeCase.synthetic_note, '');
 
     const outputs = activeCase.recorded_outputs || [];
     if (state.activeProfileIndex >= outputs.length) {
@@ -285,11 +192,11 @@ function renderCaseSelector() {
     list.replaceChildren();
     const cases = state.dataset.clinical_cases || [];
     cases.forEach((item, idx) => {
-        const activeClass = idx === state.activeCaseIndex ? ' active' : '';
-        const btn = el('button', 'list-group-item list-group-item-action case-btn' + activeClass);
+        const isActive = idx === state.activeCaseIndex;
+        const btn = el('button', 'list-group-item list-group-item-action case-btn' + (isActive ? ' active' : ''));
         btn.type = 'button';
         btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', idx === state.activeCaseIndex ? 'true' : 'false');
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
         btn.append(
             el('div', 'fw-semibold small', item.title),
             el('div', 'small text-muted', item.category + ' · ' + item.complexity)
@@ -345,6 +252,30 @@ function renderDocumentChunks(container, chunks) {
     });
 }
 
+function renderDocOcrBanner(safety) {
+    const ocrBanner = document.getElementById('doc-demo-ocr-banner');
+    if (!safety.requires_ocr_verification) {
+        ocrBanner.classList.add('d-none');
+        return;
+    }
+    const notice = safety.ocr_verification_notice || 'Verify all extracted numbers and units against the original document.';
+    ocrBanner.replaceChildren(
+        createIcon('fas fa-exclamation-triangle me-1'),
+        el('strong', 'me-1', 'requires_numeric_verification=true:'),
+        document.createTextNode(notice)
+    );
+    ocrBanner.classList.remove('d-none');
+}
+
+function buildDocDemoStats(demo, meta) {
+    return [
+        ['File', meta.file_name || demo.file_name],
+        ['MIME Type', meta.mime_type || demo.mime_type],
+        ['Size', String(meta.size_bytes || demo.size_bytes) + ' B'],
+        ['OCR Used', meta.ocr_used ? 'Yes (Granite Docling)' : 'No (Direct Parser)'],
+    ];
+}
+
 function renderActiveDocumentDemo() {
     const demos = state.dataset.document_demos || [];
     const demo = demos[state.activeDocIndex];
@@ -353,30 +284,11 @@ function renderActiveDocumentDemo() {
     }
     const analysis = demo.analysis || {};
     const meta = analysis.metadata || {};
-    const safety = analysis.safety || {};
-
-    const ocrBanner = document.getElementById('doc-demo-ocr-banner');
-    if (safety.requires_ocr_verification) {
-        ocrBanner.replaceChildren(
-            createIcon('fas fa-exclamation-triangle me-1'),
-            el('strong', 'me-1', 'requires_numeric_verification=true:'),
-            document.createTextNode(safety.ocr_verification_notice || 'Verify all extracted numbers and units against the original document.')
-        );
-        ocrBanner.classList.remove('d-none');
-    } else {
-        ocrBanner.classList.add('d-none');
-    }
-
-    renderStatGrid(document.getElementById('doc-demo-stats'), [
-        ['File', meta.file_name || demo.file_name],
-        ['MIME Type', meta.mime_type || demo.mime_type],
-        ['Size', String(meta.size_bytes || demo.size_bytes) + ' B'],
-        ['OCR Used', meta.ocr_used ? 'Yes (Granite Docling)' : 'No (Direct Parser)'],
-    ]);
-
-    document.getElementById('doc-demo-summary').textContent = analysis.summary || '';
+    renderDocOcrBanner(analysis.safety || {});
+    renderStatGrid(document.getElementById('doc-demo-stats'), buildDocDemoStats(demo, meta));
+    setElementText('doc-demo-summary', analysis.summary, '');
     renderCapabilityWarnings(document.getElementById('doc-demo-warnings'), meta.warnings || []);
-    document.getElementById('doc-demo-preview').textContent = analysis.extracted_text || demo.raw_preview || '';
+    setElementText('doc-demo-preview', analysis.extracted_text, demo.raw_preview || '');
     renderDocumentTables(document.getElementById('doc-demo-table-wrap'), analysis.tables);
     renderDocumentChunks(document.getElementById('doc-demo-chunks'), analysis.chunks);
     renderTermChips(document.getElementById('doc-demo-terms'), analysis.medical_terms, 'Extracted Document Entities');
@@ -421,105 +333,6 @@ function renderArchitectureHighlights() {
     });
 }
 
-function detectObviousPhiMarkers(text) {
-    const hits = [];
-    if (/\b\d{3}-\d{2}-\d{4}\b/.test(text)) {
-        hits.push('SSN pattern');
-    }
-    if (/\b(?:mrn|medical\s+record\s*(?:number|no|#)|patient\s+id)\s*(?:[:=#]\s*[A-Za-z0-9-]{4,}|(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,})/i.test(text)) {
-        hits.push('MRN / Patient ID pattern');
-    }
-    if (/\b(?:dob|date\s+of\s+birth)\s*[:=]\s*\d/i.test(text)) {
-        hits.push('Explicit DOB pattern');
-    }
-    if (/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/.test(text)) {
-        hits.push('Email address');
-    }
-    if (/\b(?:phone|tel(?:ephone)?|mobile|cell)\s*[:=#]?\s*(?:\+?\d|\(\d)[\d\s().-]{5,}\d\b/i.test(text)) {
-        hits.push('Phone / Tel pattern');
-    }
-    return hits;
-}
-
-function inspectTextPayload(fileName, byteSize, rawText) {
-    const truncated = rawText.slice(0, MAX_INSPECTOR_CHARS);
-    const phiHits = detectObviousPhiMarkers(rawText);
-    const phiAlert = document.getElementById('inspector-phi-alert');
-    if (phiHits.length > 0) {
-        phiAlert.textContent = 'Client-side PHI marker check triggered (' + phiHits.join(', ') + '). Layer 2 rejects real patient identifiers with HTTP 400.';
-        phiAlert.classList.remove('d-none');
-    } else {
-        phiAlert.classList.add('d-none');
-    }
-
-    const lines = truncated ? truncated.split(/\r?\n/).length : 0;
-    const words = truncated.trim() ? truncated.trim().split(/\s+/).length : 0;
-    let jsonStatus = 'N/A';
-    if (fileName.toLowerCase().endsWith('.json')) {
-        try {
-            JSON.parse(rawText);
-            jsonStatus = 'Valid JSON';
-        } catch {
-            jsonStatus = 'Invalid JSON';
-        }
-    }
-
-    document.getElementById('inspector-status').textContent = 'Inspected in tab memory only: ' + fileName;
-    renderStatGrid(document.getElementById('inspector-metrics'), [
-        ['Bytes', String(byteSize)],
-        ['Lines', String(lines)],
-        ['Words', String(words)],
-        ['Format Check', jsonStatus],
-    ]);
-    document.getElementById('inspector-output').textContent = truncated || '(Empty file)';
-}
-
-function fileExtension(fileName) {
-    const idx = fileName.lastIndexOf('.');
-    return idx >= 0 ? fileName.slice(idx).toLowerCase() : '';
-}
-
-async function handleLocalFileChange(event) {
-    const input = event.target;
-    const file = input && input.files ? input.files[0] : null;
-    if (!file) {
-        return;
-    }
-    const ext = fileExtension(file.name);
-    if (!ALLOWED_INSPECTOR_EXTS.has(ext)) {
-        document.getElementById('inspector-status').textContent = 'Unsupported extension: only .txt, .csv, or .json are inspected here.';
-        input.value = '';
-        return;
-    }
-    if (file.size > MAX_INSPECTOR_BYTES) {
-        document.getElementById('inspector-status').textContent = 'File exceeds 1 MiB showcase bound.';
-        input.value = '';
-        return;
-    }
-    const content = await file.text();
-    inspectTextPayload(file.name, file.size, content);
-}
-
-function resetInspector() {
-    const input = document.getElementById('local-file-input');
-    input.value = '';
-    document.getElementById('inspector-phi-alert').classList.add('d-none');
-    document.getElementById('inspector-status').textContent = 'No file loaded in tab memory.';
-    document.getElementById('inspector-metrics').replaceChildren();
-    document.getElementById('inspector-output').textContent =
-        'Select a synthetic .txt, .csv, or .json file to inspect bounds, structure, and client-side PHI marker checks.';
-}
-
-function bindInspectorEvents() {
-    document.getElementById('local-file-input').addEventListener('change', (ev) => {
-        void handleLocalFileChange(ev);
-    });
-    document.getElementById('load-sample-txt-btn').addEventListener('click', () => {
-        inspectTextPayload('synthetic_ALPHA-47.txt', SAMPLE_SYNTHETIC_TEXT.length, SAMPLE_SYNTHETIC_TEXT);
-    });
-    document.getElementById('clear-inspector-btn').addEventListener('click', resetInspector);
-}
-
 async function loadDataset() {
     const statusEl = document.getElementById('dataset-meta-status');
     const errorEl = document.getElementById('cases-load-error');
@@ -546,7 +359,7 @@ async function loadDataset() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    configureMarked();
+    state.markedParser = createMarkedParser();
     bindInspectorEvents();
     void loadDataset();
 });

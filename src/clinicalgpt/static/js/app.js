@@ -334,15 +334,30 @@ function updateShowcaseBanner(isShowcase, isSimulated) {
     }
 }
 
-function updateHealthLabels(info) {
+function formatRuntimeBadgeText(info) {
+    const mode = String(info.execution_mode || 'local');
+    const profile = String(info.model_profile || 'default');
+    const suffix = info.simulated_fallback ? ' (simulated)' : '';
+    return mode + ' · ' + profile + suffix;
+}
+
+function renderHealthBadges(info) {
     if (info.version) {
-        els.appVersion.replaceChildren(createIcon('fas fa-info-circle me-1'), document.createTextNode('ClinicalGPT v' + String(info.version)));
+        els.appVersion.replaceChildren(
+            createIcon('fas fa-info-circle me-1'),
+            document.createTextNode('ClinicalGPT v' + String(info.version))
+        );
     }
     if (info.execution_mode || info.model_profile) {
-        const suffix = info.simulated_fallback ? ' (simulated)' : '';
-        const runtime = String(info.execution_mode || 'local') + ' · ' + String(info.model_profile || 'default') + suffix;
-        els.runtimeInfo.replaceChildren(createIcon('fas fa-microchip me-1'), document.createTextNode(runtime));
+        els.runtimeInfo.replaceChildren(
+            createIcon('fas fa-microchip me-1'),
+            document.createTextNode(formatRuntimeBadgeText(info))
+        );
     }
+}
+
+function updateHealthLabels(info) {
+    renderHealthBadges(info);
     if (info.phi_safe_local === false || info.showcase_mode) {
         els.remoteModeBanner.classList.remove('d-none');
     }

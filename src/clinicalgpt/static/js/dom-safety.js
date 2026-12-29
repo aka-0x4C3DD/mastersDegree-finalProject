@@ -20,12 +20,16 @@ export const SAMPLE_QUERIES = [
 export const SKIP_HIGHLIGHT_TAGS = new Set(['MARK', 'CODE', 'PRE', 'A', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT']);
 export const ALLOWED_HISTORY_ROLES = new Set(['user', 'assistant', 'system']);
 
+import {
+    createMarkedParser,
+    renderSafeMarkdownWithParser,
+    safeUrl,
+    sanitizeRenderedLinks,
+} from './markdown-safety.js';
+
+export { safeUrl, sanitizeRenderedLinks };
+
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const FORBIDDEN_MARKDOWN_TAGS = [
-    'script', 'iframe', 'style', 'object', 'embed', 'form', 'svg',
-    'math', 'img', 'input', 'button', 'select', 'textarea', 'link', 'meta', 'base',
-];
-const FORBIDDEN_MARKDOWN_SELECTOR = FORBIDDEN_MARKDOWN_TAGS.join(', ');
 
 export function generateId() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -399,81 +403,9 @@ export function exportTranscript() {
 }
 
 export function configureMarked() {
-    if (!window.marked) {
-        markedParser = null;
-        return;
-    }
-    if (typeof window.marked.Marked === 'function') {
-        markedParser = new window.marked.Marked({ breaks: true, gfm: true });
-    } else if (typeof window.marked.parse === 'function') {
-        markedParser = window.marked;
-    }
-}
-
-function hasHttpOrRelativeScheme(trimmed) {
-    if (trimmed.startsWith('//')) {
-        return false;
-    }
-    const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
-    return !hasScheme || /^https?:\/\//i.test(trimmed);
-}
-
-export function safeUrl(rawUrl) {
-    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
-    if (!trimmed || !hasHttpOrRelativeScheme(trimmed)) {
-        return null;
-    }
-    try {
-        const parsed = new URL(trimmed, window.location.origin);
-        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
-    } catch {
-        return null;
-    }
-}
-
-export function sanitizeRenderedLinks(container) {
-    container.querySelectorAll('a').forEach((anchor) => {
-        const validated = safeUrl(anchor.getAttribute('href'));
-        anchor.removeAttribute('target');
-        anchor.removeAttribute('rel');
-        if (!validated) {
-            anchor.removeAttribute('href');
-        } else {
-            anchor.setAttribute('href', validated);
-            anchor.setAttribute('target', '_blank');
-            anchor.setAttribute('rel', 'noopener noreferrer');
-        }
-    });
-    container.querySelectorAll(FORBIDDEN_MARKDOWN_SELECTOR).forEach((node) => node.remove());
-    container.querySelectorAll('*').forEach((node) => {
-        node.removeAttribute('style');
-        for (const attr of Array.from(node.attributes)) {
-            if (attr.name.toLowerCase().startsWith('on')) {
-                node.removeAttribute(attr.name);
-            }
-        }
-    });
-}
-
-function canSanitizeMarkdown(parser) {
-    return Boolean(parser && typeof parser.parse === 'function' && window.DOMPurify && typeof window.DOMPurify.sanitize === 'function');
+    markedParser = createMarkedParser();
 }
 
 export function renderSafeMarkdown(container, markdownText) {
-    const text = typeof markdownText === 'string' ? markdownText : '';
-    const parser = markedParser || window.marked;
-    if (!canSanitizeMarkdown(parser)) {
-        container.textContent = text;
-        return;
-    }
-    const parsedMarkup = parser.parse(text);
-    const cleanFragment = window.DOMPurify.sanitize(parsedMarkup, {
-        USE_PROFILES: { html: true },
-        ALLOWED_URI_REGEXP: /^https?:\/\//i,
-        FORBID_TAGS: FORBIDDEN_MARKDOWN_TAGS,
-        FORBID_ATTR: ['style', 'srcset', 'formaction', 'xlink:href'],
-        RETURN_DOM_FRAGMENT: true,
-    });
-    container.replaceChildren(cleanFragment);
-    sanitizeRenderedLinks(container);
+    renderSafeMarkdownWithParser(container, markdownText, markedParser);
 }

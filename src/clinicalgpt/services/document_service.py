@@ -27,6 +27,7 @@ from clinicalgpt.security.clinical_safety import build_safety_banner, detect_obv
 from clinicalgpt.security.logging import get_logger
 from clinicalgpt.security.uploads import (
     UploadValidationError,
+    ValidatedUpload,
     private_temp_dir,
     validate_upload,
     write_private_temp_file,
@@ -236,6 +237,26 @@ class DocumentService:
             )
             return []
 
+    def _build_upload_metadata(
+        self,
+        validated: ValidatedUpload,
+        content: _ExtractedContent,
+        unique_warnings: list[str],
+    ) -> DocumentMetadata:
+        """Assemble DocumentMetadata from validated upload headers and parsed content."""
+        return DocumentMetadata(
+            file_name=validated.safe_filename,
+            mime_type=validated.mime_type,
+            size_bytes=validated.size_bytes,
+            page_count=content.page_count,
+            dimensions=validated.image_dimensions,
+            row_count=content.row_count,
+            column_count=content.column_count,
+            headers=content.headers,
+            ocr_used=content.ocr_used,
+            warnings=unique_warnings,
+        )
+
     async def process_upload(
         self,
         *,
@@ -268,18 +289,7 @@ class DocumentService:
             ocr_used=content.ocr_used,
             is_remote_mode=self._is_remote_mode,
         )
-        metadata = DocumentMetadata(
-            file_name=validated.safe_filename,
-            mime_type=validated.mime_type,
-            size_bytes=validated.size_bytes,
-            page_count=content.page_count,
-            dimensions=validated.image_dimensions,
-            row_count=content.row_count,
-            column_count=content.column_count,
-            headers=content.headers,
-            ocr_used=content.ocr_used,
-            warnings=unique_warnings,
-        )
+        metadata = self._build_upload_metadata(validated, content, unique_warnings)
         return DocumentAnalysisResponse(
             request_id=rid,
             metadata=metadata,

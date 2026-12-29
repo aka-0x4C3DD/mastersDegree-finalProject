@@ -14,6 +14,19 @@ engines:
     enabled: true
     exclude_paths:
       - "tests/**"
+      - "uv.lock"
+  markdownlint:
+    enabled: true
+    exclude_paths:
+      - "THIRD_PARTY_NOTICES.md"
+  remark-lint:
+    enabled: true
+    exclude_paths:
+      - "THIRD_PARTY_NOTICES.md"
+  ruff:
+    enabled: true
+    exclude_paths:
+      - "uv.lock"
 exclude_paths:
   - "src/clinicalgpt/static/vendor/**"
   - "graphify-out/**"

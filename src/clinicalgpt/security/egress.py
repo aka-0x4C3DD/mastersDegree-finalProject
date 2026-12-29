@@ -9,6 +9,7 @@ import socket
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import TypedDict, Unpack
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -234,35 +235,44 @@ class _HopContext:
     max_redirects: int
 
 
+class SafeEgressOptions(TypedDict, total=False):
+    """Typed keyword options for configuring SafeEgressClient."""
+
+    allowed_hosts: Sequence[str]
+    connect_timeout_s: float
+    read_timeout_s: float
+    max_response_bytes: int
+    per_host_rpm: int
+    circuit_breaker_failures: int
+    circuit_breaker_cooldown_s: float
+    user_agent: str
+    transport: httpx.AsyncBaseTransport | None
+    resolver: ResolverFn | None
+    allow_insecure_loopback_http: bool
+    pin_resolved_ip: bool
+
+
 class SafeEgressClient:
     """SSRF-safe async HTTP client with DNS IP verification, caps, and circuit breaker."""
 
-    def __init__(
-        self,
-        *,
-        allowed_hosts: Sequence[str] = DEFAULT_ALLOWED_EGRESS_HOSTS,
-        connect_timeout_s: float = 5.0,
-        read_timeout_s: float = 15.0,
-        max_response_bytes: int = 1_048_576,
-        per_host_rpm: int = 120,
-        circuit_breaker_failures: int = 5,
-        circuit_breaker_cooldown_s: float = 30.0,
-        user_agent: str = "ClinicalGPT/2.0 (+https://github.com/aka-0x4C3DD/mastersDegree-finalProject)",
-        transport: httpx.AsyncBaseTransport | None = None,
-        resolver: ResolverFn | None = None,
-        allow_insecure_loopback_http: bool = False,
-        pin_resolved_ip: bool = True,
-    ) -> None:
+    def __init__(self, **options: Unpack[SafeEgressOptions]) -> None:
         """Initialize the SSRF-safe HTTP client with allowlist, caps, and breaker settings."""
+        allowed_hosts = options.get("allowed_hosts", DEFAULT_ALLOWED_EGRESS_HOSTS)
+        connect_timeout_s = options.get("connect_timeout_s", 5.0)
+        read_timeout_s = options.get("read_timeout_s", 15.0)
+        per_host_rpm = options.get("per_host_rpm", 120)
         self._allowed_hosts = tuple(allowed_hosts)
-        self._max_response_bytes = max_response_bytes
-        self._user_agent = user_agent
-        self._resolver = resolver or _default_resolver
-        self._allow_insecure_loopback_http = allow_insecure_loopback_http
-        self._pin_resolved_ip = pin_resolved_ip
+        self._max_response_bytes = options.get("max_response_bytes", 1_048_576)
+        self._user_agent = options.get(
+            "user_agent",
+            "ClinicalGPT/2.0 (+https://github.com/aka-0x4C3DD/mastersDegree-finalProject)",
+        )
+        self._resolver = options.get("resolver") or _default_resolver
+        self._allow_insecure_loopback_http = options.get("allow_insecure_loopback_http", False)
+        self._pin_resolved_ip = options.get("pin_resolved_ip", True)
         self._rate_limiter = BoundedRateLimiter(max_requests=per_host_rpm, window_seconds=60.0)
-        self._cb_failures = circuit_breaker_failures
-        self._cb_cooldown_s = circuit_breaker_cooldown_s
+        self._cb_failures = options.get("circuit_breaker_failures", 5)
+        self._cb_cooldown_s = options.get("circuit_breaker_cooldown_s", 30.0)
         self._circuits: dict[str, _CircuitState] = {}
         self._timeout = httpx.Timeout(
             connect=connect_timeout_s,
@@ -273,7 +283,7 @@ class SafeEgressClient:
         self._client = httpx.AsyncClient(
             follow_redirects=False,
             timeout=self._timeout,
-            transport=transport,
+            transport=options.get("transport"),
             headers={"User-Agent": self._user_agent},
             trust_env=False,
         )

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -21,78 +20,53 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from release_verify import (  # noqa: E402
+    NON_BUNDLEABLE_REQUIREMENTS,
+    PACKAGING_MANIFEST_FILENAME,
+    REQUIRED_SDIST_ENTRIES,
+    REQUIRED_WHEEL_ENTRIES,
+    REQUIREMENTS_RUNTIME_FILENAME,
+    SBOM_ALL_EXTRAS_FILENAME,
+    SBOM_CORE_FILENAME,
+    SHA256SUMS_FILENAME,
+    STAGED_REFERENCE_FILES,
+    _find_single_artifact,
+    _sha256_file,
+    _validate_requirements_file,
+    _validate_sbom_file,
+    _write_utf8_artifact,
+    verify_release_directory,
+    verify_sdist_contents,
+    verify_sha256sums,
+    verify_wheel_contents,
+    write_sha256sums,
+)
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-REQUIRED_WHEEL_ENTRIES: tuple[str, ...] = (
-    "clinicalgpt/_models.toml",
-    "clinicalgpt/static/vendor/vendor-manifest.json",
-)
-
-REQUIRED_SDIST_ENTRIES: tuple[str, ...] = (
-    "models.toml",
-    "uv.lock",
-    ".python-version",
-    "README.md",
-    "LICENSE",
-    "LICENSE-APACHE",
-    "NOTICE",
-    "THIRD_PARTY_NOTICES.md",
-)
-
-STAGED_REFERENCE_FILES: tuple[tuple[Path, str], ...] = (
-    (Path("models.toml"), "models.toml"),
-    (Path(".env.example"), ".env.example"),
-    (Path("src/clinicalgpt/static/vendor/vendor-manifest.json"), "vendor-manifest.json"),
-    (Path("LICENSE"), "LICENSE"),
-    (Path("LICENSE-APACHE"), "LICENSE-APACHE"),
-    (Path("NOTICE"), "NOTICE"),
-    (Path("THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES.md"),
-)
-
-SBOM_CORE_FILENAME = "clinicalgpt-python-sbom.cdx.json"
-SBOM_ALL_EXTRAS_FILENAME = "clinicalgpt-python-all-extras-sbom.cdx.json"
-REQUIREMENTS_RUNTIME_FILENAME = "requirements-runtime.txt"
-PACKAGING_MANIFEST_FILENAME = "packaging-manifest.json"
-SHA256SUMS_FILENAME = "SHA256SUMS"
-
-NON_BUNDLEABLE_REQUIREMENTS: tuple[dict[str, str], ...] = (
-    {
-        "category": "container_and_vm_runtimes",
-        "summary": "Docker or Podman (with Compose and rootless user-namespace setup).",
-        "reason": "Host OS virtualization runtime cannot be embedded in a Python wheel.",
-    },
-    {
-        "category": "gpu_hardware_and_drivers",
-        "summary": "Host NVIDIA driver + NVIDIA Container Toolkit, ROCm, or Apple MPS runtime.",
-        "reason": "Kernel/hardware-specific drivers must be provisioned on the target host.",
-    },
-    {
-        "category": "inference_engines_and_weights",
-        "summary": (
-            "External OpenAI-compatible servers (llama-server/vLLM/SGLang) and Hugging Face "
-            "weights pinned in models.toml (including gated Google HAI-DEF models)."
-        ),
-        "reason": "Multi-GB weights and upstream Terms of Use click-through cannot be bundled.",
-    },
-    {
-        "category": "credentials_and_secrets",
-        "summary": (
-            "HF_TOKEN, NCBI_API_KEY, CLINICALGPT_OIDC_* provider settings, and "
-            "CLINICALGPT_MASTER_KEY / CLINICALGPT_KEYRING_JSON."
-        ),
-        "reason": "Secrets and deployment identity must never be packaged in release artifacts.",
-    },
-    {
-        "category": "optional_runtime_downloads",
-        "summary": "Playwright Chromium headless shell and optional [office] Docling assets.",
-        "reason": "Large platform-specific binaries downloaded on demand when extras are enabled.",
-    },
-    {
-        "category": "host_local_agent_state",
-        "summary": "Private ~/.gemini history, local caches, and MCP service OAuth/API tokens.",
-        "reason": "Host-specific personal state and credentials stay strictly outside releases.",
-    },
-)
+__all__ = [
+    "NON_BUNDLEABLE_REQUIREMENTS",
+    "PACKAGING_MANIFEST_FILENAME",
+    "REPO_ROOT",
+    "REQUIRED_SDIST_ENTRIES",
+    "REQUIRED_WHEEL_ENTRIES",
+    "REQUIREMENTS_RUNTIME_FILENAME",
+    "SBOM_ALL_EXTRAS_FILENAME",
+    "SBOM_CORE_FILENAME",
+    "SHA256SUMS_FILENAME",
+    "STAGED_REFERENCE_FILES",
+    "main",
+    "parse_args",
+    "verify_release_directory",
+    "verify_sdist_contents",
+    "verify_sha256sums",
+    "verify_wheel_contents",
+    "write_sha256sums",
+]
 
 
 def _resolve_executable(name: str) -> str:
@@ -157,51 +131,6 @@ def _resolve_timestamp() -> tuple[str, int | None]:
     return ts, epoch
 
 
-def _sha256_file(path: Path) -> str:
-    """Return lowercase hexadecimal SHA-256 digest of a file."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as fh:
-        while chunk := fh.read(65536):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-def _find_single_artifact(out_dir: Path, pattern: str, label: str) -> Path:
-    """Return the unique file matching pattern in out_dir or raise RuntimeError."""
-    matches = sorted(p for p in out_dir.glob(pattern) if p.is_file())
-    if len(matches) != 1:
-        raise RuntimeError(
-            f"Expected exactly 1 {label} matching {pattern!r} in {out_dir}, found {len(matches)}"
-        )
-    return matches[0]
-
-
-def verify_wheel_contents(wheel_path: Path) -> list[str]:
-    """Verify required bundled manifest and vendor files exist inside the built wheel."""
-    with zipfile.ZipFile(wheel_path) as zf:
-        names = set(zf.namelist())
-    missing = [entry for entry in REQUIRED_WHEEL_ENTRIES if entry not in names]
-    if missing:
-        raise RuntimeError(f"Wheel {wheel_path.name} missing required entries: {missing}")
-    return sorted(REQUIRED_WHEEL_ENTRIES)
-
-
-def verify_sdist_contents(sdist_path: Path) -> list[str]:
-    """Verify required manifest, lockfile, and legal files exist inside the built sdist."""
-    relative_names: set[str] = set()
-    with tarfile.open(sdist_path, mode="r:gz") as tf:
-        for member in tf.getmembers():
-            if not member.isfile():
-                continue
-            parts = member.name.split("/", 1)
-            rel = parts[1] if len(parts) == 2 else parts[0]
-            relative_names.add(rel)
-    missing = [entry for entry in REQUIRED_SDIST_ENTRIES if entry not in relative_names]
-    if missing:
-        raise RuntimeError(f"Sdist {sdist_path.name} missing required entries: {missing}")
-    return sorted(REQUIRED_SDIST_ENTRIES)
-
-
 def _remove_stale_archives(out_dir: Path, package_name: str) -> None:
     """Remove previously built wheel and sdist archives for package_name in out_dir."""
     for pattern in (f"{package_name}-*.whl", f"{package_name}-*.tar.gz"):
@@ -232,26 +161,17 @@ def _build_distributions(repo_root: Path, out_dir: Path, package_name: str) -> t
     return wheel_path, sdist_path
 
 
-def _validate_sbom_file(path: Path) -> None:
-    """Validate that a generated CycloneDX 1.5 SBOM file parses cleanly."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or payload.get("bomFormat") != "CycloneDX":
-        raise RuntimeError(f"Invalid CycloneDX SBOM in {path}")
-    if payload.get("specVersion") != "1.5":
-        raise RuntimeError(
-            f"Unexpected CycloneDX specVersion in {path}: {payload.get('specVersion')!r}"
-        )
-
-
-def _validate_requirements_file(path: Path) -> None:
-    """Verify exported runtime requirements omit editable or project self-references."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    for raw in lines:
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith(("-e ", "clinicalgpt @")):
-            raise RuntimeError(f"Runtime requirements must not emit project entry: {stripped!r}")
+def _export_if_needed(
+    repo_root: Path,
+    target: Path,
+    export_args: Sequence[str],
+    *,
+    skip_if_present: bool,
+) -> None:
+    """Run uv export into target unless skip_if_present is True and target exists."""
+    if skip_if_present and target.is_file():
+        return
+    _run_command(["uv", "export", *export_args, "--output-file", str(target)], cwd=repo_root)
 
 
 def _export_sboms_and_requirements(
@@ -262,50 +182,24 @@ def _export_sboms_and_requirements(
     sbom_all = out_dir / SBOM_ALL_EXTRAS_FILENAME
     reqs_path = out_dir / REQUIREMENTS_RUNTIME_FILENAME
 
-    if not (skip_if_present and sbom_core.is_file()):
-        _run_command(
-            [
-                "uv",
-                "export",
-                "--frozen",
-                "--no-dev",
-                "--format",
-                "cyclonedx1.5",
-                "--output-file",
-                str(sbom_core),
-            ],
-            cwd=repo_root,
-        )
-    if not (skip_if_present and sbom_all.is_file()):
-        _run_command(
-            [
-                "uv",
-                "export",
-                "--frozen",
-                "--all-extras",
-                "--no-dev",
-                "--format",
-                "cyclonedx1.5",
-                "--output-file",
-                str(sbom_all),
-            ],
-            cwd=repo_root,
-        )
-    if not (skip_if_present and reqs_path.is_file()):
-        _run_command(
-            [
-                "uv",
-                "export",
-                "--frozen",
-                "--no-dev",
-                "--no-emit-project",
-                "--format",
-                "requirements.txt",
-                "--output-file",
-                str(reqs_path),
-            ],
-            cwd=repo_root,
-        )
+    _export_if_needed(
+        repo_root,
+        sbom_core,
+        ("--frozen", "--no-dev", "--format", "cyclonedx1.5"),
+        skip_if_present=skip_if_present,
+    )
+    _export_if_needed(
+        repo_root,
+        sbom_all,
+        ("--frozen", "--all-extras", "--no-dev", "--format", "cyclonedx1.5"),
+        skip_if_present=skip_if_present,
+    )
+    _export_if_needed(
+        repo_root,
+        reqs_path,
+        ("--frozen", "--no-dev", "--no-emit-project", "--format", "requirements.txt"),
+        skip_if_present=skip_if_present,
+    )
 
     _validate_sbom_file(sbom_core)
     _validate_sbom_file(sbom_all)
@@ -355,18 +249,6 @@ def _handle_container_option(repo_root: Path, *, with_container: bool) -> dict[s
     return {"requested": True, "runtime": Path(runtime).name, "status": "built_local_no_push"}
 
 
-def _write_utf8_artifact(out_dir: Path, filename: str, content: str) -> Path:
-    """Safely write a UTF-8 artifact file strictly within out_dir."""
-    resolved_dir = out_dir.resolve()
-    safe_name = Path(filename).name
-    target = (resolved_dir / safe_name).resolve()
-    if target.parent != resolved_dir:
-        raise ValueError(f"Unsafe artifact path outside output directory: {target}")
-    with target.open("w", encoding="utf-8") as fh:
-        fh.write(content)
-    return target
-
-
 def _write_packaging_manifest(
     out_dir: Path,
     *,
@@ -408,71 +290,36 @@ def _write_packaging_manifest(
     )
 
 
-def write_sha256sums(out_dir: Path) -> Path:
-    """Write sorted GNU-compatible SHA256SUMS for all staged files in out_dir."""
-    resolved_dir = out_dir.resolve()
-    lines = [
-        f"{_sha256_file(item)}  {item.name}"
-        for item in sorted(resolved_dir.iterdir(), key=lambda p: p.name)
-        if item.is_file() and item.name != SHA256SUMS_FILENAME
-    ]
-    return _write_utf8_artifact(resolved_dir, SHA256SUMS_FILENAME, "\n".join(lines) + "\n")
+def _uv_pip_install(
+    uv_exe: str,
+    venv_python: Path,
+    extra_args: Sequence[str],
+    *,
+    offline: bool,
+) -> None:
+    """Run a single uv pip install invocation with optional --offline flag."""
+    cmd = [uv_exe, "pip", "install", "--python", str(venv_python)]
+    if offline:
+        cmd.append("--offline")
+    cmd.extend(extra_args)
+    _run_command(cmd)
 
 
-def verify_sha256sums(out_dir: Path) -> int:
-    """Verify SHA256SUMS entries and confirm no unlisted files exist in out_dir."""
-    sums_path = out_dir / SHA256SUMS_FILENAME
-    if not sums_path.is_file():
-        raise RuntimeError(f"Missing checksum file: {sums_path}")
-    recorded: dict[str, str] = {}
-    for line_no, raw in enumerate(sums_path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not raw.strip():
-            continue
-        parts = raw.split("  ", 1)
-        if len(parts) != 2 or len(parts[0]) != 64:
-            raise RuntimeError(f"Malformed SHA256SUMS line #{line_no}: {raw!r}")
-        digest, name = parts
-        target = out_dir / name
-        if not target.is_file():
-            raise RuntimeError(f"Missing checksummed artifact: {target}")
-        actual = _sha256_file(target)
-        if actual != digest:
-            raise RuntimeError(f"SHA-256 mismatch for {name}: expected {digest}, got {actual}")
-        recorded[name] = digest
-
-    actual_files = {
-        p.name for p in out_dir.iterdir() if p.is_file() and p.name != SHA256SUMS_FILENAME
-    }
-    unlisted = sorted(actual_files - set(recorded))
-    if unlisted:
-        raise RuntimeError(f"Unlisted artifact(s) absent from SHA256SUMS: {unlisted}")
-    return len(recorded)
-
-
-def verify_release_directory(out_dir: Path, package_name: str) -> int:
-    """Verify SHA256SUMS, required files, archive contents, and SBOMs in out_dir."""
-    if not out_dir.is_dir():
-        raise RuntimeError(f"Release directory does not exist: {out_dir}")
-    count = verify_sha256sums(out_dir)
-
-    wheel_path = _find_single_artifact(out_dir, f"{package_name}-*.whl", "wheel")
-    sdist_path = _find_single_artifact(out_dir, f"{package_name}-*.tar.gz", "sdist")
-    verify_wheel_contents(wheel_path)
-    verify_sdist_contents(sdist_path)
-
-    _validate_sbom_file(out_dir / SBOM_CORE_FILENAME)
-    _validate_sbom_file(out_dir / SBOM_ALL_EXTRAS_FILENAME)
-    _validate_requirements_file(out_dir / REQUIREMENTS_RUNTIME_FILENAME)
-
-    manifest_path = out_dir / PACKAGING_MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        raise RuntimeError(f"Missing {PACKAGING_MANIFEST_FILENAME} in {out_dir}")
-    json.loads(manifest_path.read_text(encoding="utf-8"))
-
-    for _, staged_name in STAGED_REFERENCE_FILES:
-        if not (out_dir / staged_name).is_file():
-            raise RuntimeError(f"Missing staged reference file: {out_dir / staged_name}")
-    return count
+def _install_with_uv(
+    uv_exe: str, venv_python: Path, wheel_path: Path, reqs_path: Path | None
+) -> None:
+    """Install wheel + locked runtime dependencies using uv pip install (offline first)."""
+    steps: list[tuple[str, ...]] = (
+        [("-r", str(reqs_path)), ("--no-deps", str(wheel_path))]
+        if reqs_path is not None and reqs_path.is_file()
+        else [(str(wheel_path),)]
+    )
+    try:
+        for step_args in steps:
+            _uv_pip_install(uv_exe, venv_python, step_args, offline=True)
+    except RuntimeError:
+        for step_args in steps:
+            _uv_pip_install(uv_exe, venv_python, step_args, offline=False)
 
 
 def _install_wheel_into_venv(venv_dir: Path, wheel_path: Path, reqs_path: Path | None) -> Path:
@@ -493,61 +340,6 @@ def _install_wheel_into_venv(venv_dir: Path, wheel_path: Path, reqs_path: Path |
     else:
         _run_command([str(pip_exe), "install", str(wheel_path)])
     return venv_python
-
-
-def _install_with_uv(
-    uv_exe: str, venv_python: Path, wheel_path: Path, reqs_path: Path | None
-) -> None:
-    """Install wheel + locked runtime dependencies using uv pip install (offline first)."""
-    if reqs_path is not None and reqs_path.is_file():
-        try:
-            _run_command(
-                [
-                    uv_exe,
-                    "pip",
-                    "install",
-                    "--python",
-                    str(venv_python),
-                    "--offline",
-                    "-r",
-                    str(reqs_path),
-                ]
-            )
-            _run_command(
-                [
-                    uv_exe,
-                    "pip",
-                    "install",
-                    "--python",
-                    str(venv_python),
-                    "--offline",
-                    "--no-deps",
-                    str(wheel_path),
-                ]
-            )
-            return
-        except RuntimeError:
-            _run_command(
-                [uv_exe, "pip", "install", "--python", str(venv_python), "-r", str(reqs_path)]
-            )
-            _run_command(
-                [
-                    uv_exe,
-                    "pip",
-                    "install",
-                    "--python",
-                    str(venv_python),
-                    "--no-deps",
-                    str(wheel_path),
-                ]
-            )
-            return
-    try:
-        _run_command(
-            [uv_exe, "pip", "install", "--python", str(venv_python), "--offline", str(wheel_path)]
-        )
-    except RuntimeError:
-        _run_command([uv_exe, "pip", "install", "--python", str(venv_python), str(wheel_path)])
 
 
 def _smoke_test_wheel(wheel_path: Path, reqs_path: Path | None) -> None:

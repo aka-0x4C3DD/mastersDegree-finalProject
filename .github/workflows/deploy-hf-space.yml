@@ -4,7 +4,9 @@ on:
   push:
     branches: ["main-alt"]
     paths:
+      - "Dockerfile"
       - "deploy/hf-space/**"
+      - "scripts/stage_hf_space.py"
       - "src/clinicalgpt/**"
       - "models.toml"
       - "pyproject.toml"
@@ -100,41 +102,7 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: Stage and verify secret-free Space bundle
-        run: |
-          BUNDLE_DIR="/tmp/hf-space-bundle"
-          rm -rf "$BUNDLE_DIR"
-          mkdir -p "$BUNDLE_DIR"
-
-          cp deploy/hf-space/Dockerfile "$BUNDLE_DIR/Dockerfile"
-          cp deploy/hf-space/README.md "$BUNDLE_DIR/README.md"
-          cp pyproject.toml uv.lock .python-version models.toml "$BUNDLE_DIR/"
-          cp LICENSE LICENSE-APACHE NOTICE THIRD_PARTY_NOTICES.md "$BUNDLE_DIR/"
-          cp -R src "$BUNDLE_DIR/src"
-
-          find "$BUNDLE_DIR" \( -name "__pycache__" -o -name "*.pyc" -o -name ".env*" \) -exec rm -rf {} +
-
-          uv run --no-sync python - <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          bundle = Path("/tmp/hf-space-bundle")
-          secret_re = re.compile(r"(?:hf_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
-          for file_path in bundle.rglob("*"):
-              if not file_path.is_file():
-                  continue
-              if file_path.name.startswith(".env"):
-                  print(f"ERROR: Forbidden env file in bundle: {file_path}", file=sys.stderr)
-                  sys.exit(1)
-              try:
-                  text = file_path.read_text(encoding="utf-8")
-              except UnicodeDecodeError:
-                  continue
-              if secret_re.search(text):
-                  print(f"ERROR: Potential secret detected in bundle: {file_path}", file=sys.stderr)
-                  sys.exit(1)
-          print("Staged Space bundle verified clean (zero secrets or .env files).")
-          PY
+        run: uv run --no-sync python scripts/stage_hf_space.py --out-dir /tmp/hf-space-bundle
 
       - name: Push bundle to Hugging Face Space & verify live endpoints
         id: deploy

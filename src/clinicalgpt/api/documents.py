@@ -18,6 +18,34 @@ from clinicalgpt.services.parsers.text_parser import ParseError
 router = APIRouter(prefix="/api/v1", tags=["documents"])
 
 
+async def _ensure_uploads_permitted(file: UploadFile, settings: Settings) -> None:
+    """Reject uploads with HTTP 403 when disabled in public showcase mode."""
+    if settings.showcase_mode and not settings.showcase_allow_uploads:
+        await file.close()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Document uploads are disabled in public showcase mode",
+        )
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int) -> bytes:
+    """Stream upload chunks up to max_bytes, raising HTTP 413 on overflow."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while chunk := await file.read(65_536):
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"Uploaded file exceeds maximum size of {max_bytes} bytes",
+                )
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
+
 @router.post(
     "/documents",
     response_model=DocumentAnalysisResponse,
@@ -29,31 +57,8 @@ async def upload_document(
     document_service: DocumentService = Depends(get_document_service),  # noqa: B008
 ) -> DocumentAnalysisResponse:
     """Validate and process an uploaded PDF, image, TXT, CSV, JSON, or optional Office file."""
-    if settings.showcase_mode and not settings.showcase_allow_uploads:
-        await file.close()
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Document uploads are disabled in public showcase mode",
-        )
-    max_bytes = settings.upload.max_bytes
-    chunks: list[bytes] = []
-    total = 0
-    try:
-        while True:
-            chunk = await file.read(65_536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail=f"Uploaded file exceeds maximum size of {max_bytes} bytes",
-                )
-            chunks.append(chunk)
-    finally:
-        await file.close()
-
-    raw_bytes = b"".join(chunks)
+    await _ensure_uploads_permitted(file, settings)
+    raw_bytes = await _read_upload_bounded(file, settings.upload.max_bytes)
     try:
         return await document_service.process_upload(
             filename=file.filename or "upload",

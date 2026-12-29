@@ -9,13 +9,16 @@ import json
 import re
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SHOWCASE_DIR = REPO_ROOT / "showcase"
 DEFAULT_VENDOR_DIR = REPO_ROOT / "src" / "clinicalgpt" / "static" / "vendor"
+DEFAULT_SHARED_JS_PATHS: tuple[Path, ...] = (
+    REPO_ROOT / "src" / "clinicalgpt" / "static" / "js" / "markdown-safety.js",
+)
 DEFAULT_SCREENSHOT_PATH = REPO_ROOT / "docs" / "clinicalgpt.png"
 DEFAULT_OUT_DIR = REPO_ROOT / "dist" / "pages"
 
@@ -89,16 +92,26 @@ class _ShowcaseHTMLInspector(HTMLParser):
         self._script_chunks: list[str] = []
         self.asset_refs: list[str] = []
 
-    def _inspect_attr(self, tag: str, name: str, val: str | None) -> str | None:
-        """Validate a single tag attribute and return script src when present."""
+    def _check_inline_attr(self, name: str) -> None:
+        """Reject inline style= and on*= event handler attributes."""
         if name == "style":
             self._errors.append(f"Inline style= attribute found in {self._rel}")
         elif name.startswith("on"):
             self._errors.append(f"Inline on*= event handler attribute found in {self._rel}")
-        if tag == "a" and name == "href" and val:
+
+    def _check_url_attr(self, tag: str, name: str, val: str | None) -> None:
+        """Validate anchor hrefs and collect local asset references."""
+        if not val:
+            return
+        if tag == "a" and name == "href":
             self._check_anchor_href(val)
-        elif _ASSET_ATTR_BY_TAG.get(tag) == name and val:
+        elif _ASSET_ATTR_BY_TAG.get(tag) == name:
             self._record_asset_ref(tag, val)
+
+    def _inspect_attr(self, tag: str, name: str, val: str | None) -> str | None:
+        """Validate a single tag attribute and return script src when present."""
+        self._check_inline_attr(name)
+        self._check_url_attr(tag, name, val)
         return val if tag == "script" and name == "src" else None
 
     def _check_anchor_href(self, href: str) -> None:
@@ -199,24 +212,38 @@ def _validate_dict_list(
     return valid
 
 
-def validate_cases_schema(cases_path: Path, errors: list[str]) -> None:
-    """Validate showcase/data/cases.json against the Section 3.4 schema."""
+def _load_cases_payload(cases_path: Path, errors: list[str]) -> dict[str, object] | None:
+    """Load and parse cases.json, returning a top-level dict or recording an error."""
     if not cases_path.is_file():
         errors.append(f"Missing showcase data file: {cases_path}")
-        return
+        return None
     try:
         payload: object = json.loads(cases_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         errors.append(f"Invalid JSON in {cases_path}: {exc}")
-        return
+        return None
     if not isinstance(payload, dict):
         errors.append("cases.json top-level value must be an object")
-        return
-    if type(payload.get("schema_version")) is not int or payload.get("schema_version") != 1:
+        return None
+    return payload
+
+
+def _validate_cases_header(payload: dict[str, object], errors: list[str]) -> None:
+    """Validate schema_version and generated_at top-level metadata fields."""
+    schema_ver = payload.get("schema_version")
+    if isinstance(schema_ver, bool) or not isinstance(schema_ver, int) or schema_ver != 1:
         errors.append("cases.json 'schema_version' must equal 1")
     generated_at = payload.get("generated_at")
     if not isinstance(generated_at, str) or not generated_at.strip():
         errors.append("cases.json 'generated_at' must be a non-empty ISO-8601 string")
+
+
+def validate_cases_schema(cases_path: Path, errors: list[str]) -> None:
+    """Validate showcase/data/cases.json against the showcase dataset schema."""
+    payload = _load_cases_payload(cases_path, errors)
+    if payload is None:
+        return
+    _validate_cases_header(payload, errors)
 
     cases = _validate_dict_list(
         payload.get("clinical_cases"),
@@ -300,45 +327,90 @@ def _check_html_file(
             errors.append(f"Broken local asset reference in {rel}: {ref}")
 
 
-def _check_js_imports(rel: Path, text: str, js_dir: Path, errors: list[str]) -> None:
+def _is_valid_local_js_specifier(spec: str) -> bool:
+    """Return True when spec is a flat relative './<filename>.js' ES module specifier."""
+    return spec.startswith("./") and spec.endswith(".js") and "/" not in spec.removeprefix("./")
+
+
+def _validate_single_js_import(
+    rel: Path,
+    spec: str,
+    js_dir: Path,
+    shared_js_map: Mapping[str, Path],
+    errors: list[str],
+) -> None:
+    """Validate one ES import specifier against local js_dir or allowed shared JS modules."""
+    if not _is_valid_local_js_specifier(spec):
+        errors.append(f"ES module import must be local './<file>.js' in {rel}: {spec}")
+        return
+    module_name = spec.removeprefix("./")
+    target = js_dir / module_name
+    if not target.is_symlink() and target.resolve().parent == js_dir.resolve() and target.is_file():
+        return
+    shared_target = shared_js_map.get(module_name)
+    if shared_target is not None and not shared_target.is_symlink() and shared_target.is_file():
+        return
+    errors.append(f"Missing ES module import target in {rel}: {spec}")
+
+
+def _check_js_imports(
+    rel: Path,
+    text: str,
+    js_dir: Path,
+    shared_js_map: Mapping[str, Path],
+    errors: list[str],
+) -> None:
     """Ensure showcase JS uses only local ./<module>.js ES imports and no dynamic import()."""
     if DYNAMIC_IMPORT_RE.search(text):
         errors.append(f"Dynamic import() call is disallowed in {rel}")
     specs = [match.group(2) for match in ES_IMPORT_FROM_RE.finditer(text)]
     specs.extend(match.group(2) for match in ES_SIDE_EFFECT_IMPORT_RE.finditer(text))
-    js_resolved = js_dir.resolve()
     for spec in specs:
-        if not spec.startswith("./") or not spec.endswith(".js") or "/" in spec.removeprefix("./"):
-            errors.append(f"ES module import must be local './<file>.js' in {rel}: {spec}")
-            continue
-        target = js_dir / spec.removeprefix("./")
-        if target.is_symlink() or target.resolve().parent != js_resolved or not target.is_file():
-            errors.append(f"Missing ES module import target in {rel}: {spec}")
+        _validate_single_js_import(rel, spec, js_dir, shared_js_map, errors)
 
 
-def _check_css_and_js(root_dir: Path, errors: list[str]) -> None:
+def _list_asset_files(directory: Path, pattern: str, label: str, errors: list[str]) -> list[Path]:
+    """Return sorted matching files in directory or record a missing-assets error."""
+    files = sorted(directory.glob(pattern)) if directory.is_dir() else []
+    if not files:
+        errors.append(f"No {label} files found under {directory}")
+    return files
+
+
+def _check_single_asset(
+    path: Path,
+    root_dir: Path,
+    js_dir: Path,
+    shared_js_map: Mapping[str, Path],
+    errors: list[str],
+) -> None:
+    """Inspect a single CSS or JS file for external URLs, storage refs, sinks, and imports."""
+    rel = path.relative_to(root_dir)
+    text = path.read_text(encoding="utf-8")
+    if EXTERNAL_URL_RE.search(text):
+        errors.append(f"External URL reference(s) found in {rel}")
+    if STORAGE_REF_RE.search(text):
+        errors.append(f"Forbidden browser storage reference(s) in {rel}")
+    if path.suffix != ".js":
+        return
+    if SET_STYLE_ATTR_RE.search(text):
+        errors.append(f"setAttribute('style', ...) call found in {rel}")
+    if DANGEROUS_SINK_RE.search(text):
+        errors.append(f"Dangerous JS sink(s) found in {rel}")
+    _check_js_imports(rel, text, js_dir, shared_js_map, errors)
+
+
+def _check_css_and_js(
+    root_dir: Path,
+    shared_js_map: Mapping[str, Path],
+    errors: list[str],
+) -> None:
     """Verify showcase CSS and JS files contain no external URLs, storage, or sinks."""
-    css_files = sorted((root_dir / "css").glob("*.css")) if (root_dir / "css").is_dir() else []
+    css_files = _list_asset_files(root_dir / "css", "*.css", "CSS", errors)
     js_dir = root_dir / "js"
-    js_files = sorted(js_dir.glob("*.js")) if js_dir.is_dir() else []
-    if not css_files:
-        errors.append(f"No CSS files found under {root_dir / 'css'}")
-    if not js_files:
-        errors.append(f"No JS files found under {js_dir}")
-
+    js_files = _list_asset_files(js_dir, "*.js", "JS", errors)
     for path in [*css_files, *js_files]:
-        rel = path.relative_to(root_dir)
-        text = path.read_text(encoding="utf-8")
-        if EXTERNAL_URL_RE.search(text):
-            errors.append(f"External URL reference(s) found in {rel}")
-        if STORAGE_REF_RE.search(text):
-            errors.append(f"Forbidden browser storage reference(s) in {rel}")
-        if path.suffix == ".js":
-            if SET_STYLE_ATTR_RE.search(text):
-                errors.append(f"setAttribute('style', ...) call found in {rel}")
-            if DANGEROUS_SINK_RE.search(text):
-                errors.append(f"Dangerous JS sink(s) found in {rel}")
-            _check_js_imports(rel, text, js_dir, errors)
+        _check_single_asset(path, root_dir, js_dir, shared_js_map, errors)
 
 
 def verify_showcase_tree(
@@ -346,6 +418,8 @@ def verify_showcase_tree(
     *,
     vendor_dir: Path = DEFAULT_VENDOR_DIR,
     screenshot_path: Path = DEFAULT_SCREENSHOT_PATH,
+    shared_js_paths: Sequence[Path] = DEFAULT_SHARED_JS_PATHS,
+    allow_shared_js_fallback: bool = True,
 ) -> list[str]:
     """Validate a showcase source or assembled Pages output directory."""
     errors: list[str] = []
@@ -364,7 +438,8 @@ def verify_showcase_tree(
             errors=errors,
         )
 
-    _check_css_and_js(root_dir, errors)
+    shared_js_map = {p.name: p for p in shared_js_paths} if allow_shared_js_fallback else {}
+    _check_css_and_js(root_dir, shared_js_map, errors)
     validate_cases_schema(root_dir / "data" / "cases.json", errors)
     return errors
 
@@ -387,11 +462,24 @@ def _copy_tree_files(
     return copied
 
 
+def _copy_shared_js_files(shared_js_paths: Sequence[Path], dst_js_dir: Path) -> int:
+    """Copy canonical shared JS modules into the assembled Pages js/ directory."""
+    dst_js_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for shared_path in shared_js_paths:
+        if shared_path.is_symlink() or not shared_path.is_file():
+            raise RuntimeError(f"Missing shared JS module: {shared_path}")
+        shutil.copy2(shared_path, dst_js_dir / shared_path.name)
+        copied += 1
+    return copied
+
+
 def build_pages(
     *,
     showcase_dir: Path = DEFAULT_SHOWCASE_DIR,
     vendor_dir: Path = DEFAULT_VENDOR_DIR,
     screenshot_path: Path = DEFAULT_SCREENSHOT_PATH,
+    shared_js_paths: Sequence[Path] = DEFAULT_SHARED_JS_PATHS,
     out_dir: Path = DEFAULT_OUT_DIR,
 ) -> int:
     """Assemble and verify the static GitHub Pages output directory."""
@@ -399,6 +487,8 @@ def build_pages(
         showcase_dir,
         vendor_dir=vendor_dir,
         screenshot_path=screenshot_path,
+        shared_js_paths=shared_js_paths,
+        allow_shared_js_fallback=True,
     )
     if source_errors:
         raise RuntimeError("\n".join(source_errors))
@@ -416,6 +506,7 @@ def build_pages(
     resolved_out.mkdir(parents=True, exist_ok=True)
 
     copied = _copy_tree_files(showcase_dir, resolved_out)
+    copied += _copy_shared_js_files(shared_js_paths, resolved_out / "js")
     copied += _copy_tree_files(
         vendor_dir,
         resolved_out / "vendor",
@@ -430,6 +521,7 @@ def build_pages(
         resolved_out,
         vendor_dir=resolved_out / "vendor",
         screenshot_path=assets_dir / screenshot_path.name,
+        allow_shared_js_fallback=False,
     )
     if output_errors:
         raise RuntimeError("\n".join(output_errors))
@@ -464,6 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.out_dir,
                     vendor_dir=args.out_dir / "vendor",
                     screenshot_path=args.out_dir / "assets" / DEFAULT_SCREENSHOT_PATH.name,
+                    allow_shared_js_fallback=False,
                 )
             )
         if errors:

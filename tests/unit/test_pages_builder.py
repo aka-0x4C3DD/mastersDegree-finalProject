@@ -14,17 +14,26 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_PAGES_SCRIPT = REPO_ROOT / "scripts" / "build_pages.py"
+STAGE_SPACE_SCRIPT = REPO_ROOT / "scripts" / "stage_hf_space.py"
 SHOWCASE_DIR = REPO_ROOT / "showcase"
 VENDOR_DIR = REPO_ROOT / "src" / "clinicalgpt" / "static" / "vendor"
 SCREENSHOT_PATH = REPO_ROOT / "docs" / "clinicalgpt.png"
 
 
-def _load_build_pages() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("build_pages", BUILD_PAGES_SCRIPT)
+def _load_script_module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_build_pages() -> ModuleType:
+    return _load_script_module("build_pages", BUILD_PAGES_SCRIPT)
+
+
+def _load_stage_hf_space() -> ModuleType:
+    return _load_script_module("stage_hf_space", STAGE_SPACE_SCRIPT)
 
 
 def _copy_valid_showcase(dest: Path) -> Path:
@@ -54,6 +63,8 @@ def test_verify_only_succeeds_on_repo_showcase_and_full_build_assembles_bundle(
     assert (out_dir / "index.html").is_file()
     assert (out_dir / "css" / "showcase.css").is_file()
     assert (out_dir / "js" / "showcase.js").is_file()
+    assert (out_dir / "js" / "inspector.js").is_file()
+    assert (out_dir / "js" / "markdown-safety.js").is_file()
     assert (out_dir / "data" / "cases.json").is_file()
     assert (out_dir / "assets" / "clinicalgpt.png").is_file()
     assert (out_dir / "vendor" / "bootstrap" / "css" / "bootstrap.min.css").is_file()
@@ -213,6 +224,7 @@ def test_verify_showcase_tree_rejects_csp_storage_sink_and_asset_violations(
         ("{bad json", "Invalid JSON"),
         ("[]", "top-level value must be an object"),
         (json.dumps({"schema_version": 2, "generated_at": "2026-12-27"}), "schema_version"),
+        (json.dumps({"schema_version": True, "generated_at": "2026-12-27"}), "schema_version"),
         (json.dumps({"schema_version": 1, "generated_at": " "}), "generated_at"),
         (
             json.dumps(
@@ -312,7 +324,9 @@ def test_build_pages_error_paths_and_cli_failure(
     assert "build_pages: ERROR:" in capsys.readouterr().err
 
 
-def test_hf_space_bundle_and_showcase_workflows_preserve_invariants() -> None:
+def test_hf_space_bundle_and_showcase_workflows_preserve_invariants(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     space_readme = (REPO_ROOT / "deploy" / "hf-space" / "README.md").read_text(encoding="utf-8")
     assert space_readme.startswith("---\n")
     frontmatter = space_readme.split("---\n", 2)[1]
@@ -325,10 +339,16 @@ def test_hf_space_bundle_and_showcase_workflows_preserve_invariants() -> None:
     ):
         assert expected_line in frontmatter
 
+    # Root Dockerfile is the canonical SSOT (no duplicate deploy/hf-space/Dockerfile in git)
+    assert not (REPO_ROOT / "deploy" / "hf-space" / "Dockerfile").exists()
+
+    stager = _load_stage_hf_space()
+    staged_dir = tmp_path / "hf_space_bundle"
+    assert stager.main(["--out-dir", str(staged_dir)]) == 0
+    assert "stage_hf_space: OK" in capsys.readouterr().out
+
     root_dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    space_dockerfile = (REPO_ROOT / "deploy" / "hf-space" / "Dockerfile").read_text(
-        encoding="utf-8"
-    )
+    space_dockerfile = (staged_dir / "Dockerfile").read_text(encoding="utf-8")
     digest_re = re.compile(r"@sha256:[0-9a-f]{64}")
     root_digests = digest_re.findall(root_dockerfile)
     space_digests = digest_re.findall(space_dockerfile)
@@ -349,6 +369,9 @@ def test_hf_space_bundle_and_showcase_workflows_preserve_invariants() -> None:
     ):
         assert required_line in space_dockerfile
 
+    assert (staged_dir / "README.md").is_file()
+    assert (staged_dir / "src" / "clinicalgpt" / "main.py").is_file()
+
     sha_uses_re = re.compile(r"uses:\s+[A-Za-z0-9._-]+/[A-Za-z0-9._-]+@[0-9a-f]{40}\s+#\s+v\d+")
     for workflow_name in ("pages.yml", "deploy-hf-space.yml"):
         wf_text = (REPO_ROOT / ".github" / "workflows" / workflow_name).read_text(encoding="utf-8")
@@ -359,3 +382,30 @@ def test_hf_space_bundle_and_showcase_workflows_preserve_invariants() -> None:
         for line in wf_text.splitlines():
             if line.lstrip().startswith("if:"):
                 assert "secrets." not in line
+
+
+def test_stage_hf_space_error_guards(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    stager = _load_stage_hf_space()
+
+    with pytest.raises(ValueError, match="HF_HUB_OFFLINE=1"):
+        stager.render_space_dockerfile("FROM scratch\n")
+    with pytest.raises(ValueError, match="ENTRYPOINT"):
+        stager.render_space_dockerfile("    HF_HUB_OFFLINE=1\n")
+
+    assert stager.main(["--out-dir", str(REPO_ROOT)]) == 1
+    assert "stage_hf_space: ERROR:" in capsys.readouterr().err
+    assert stager.main(["--out-dir", str(REPO_ROOT / "dist" / "unsafe")]) == 1
+    assert "stage_hf_space: ERROR:" in capsys.readouterr().err
+
+    env_bundle = tmp_path / "env_bundle"
+    env_bundle.mkdir()
+    (env_bundle / ".env.local").write_text("KEY=1\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Forbidden env file"):
+        stager.verify_bundle_secret_free(env_bundle)
+
+    secret_bundle = tmp_path / "secret_bundle"
+    secret_bundle.mkdir()
+    (secret_bundle / "bin.dat").write_bytes(b"\xff\xfe\x00\x01")
+    (secret_bundle / "leak.txt").write_text("hf_" + "A" * 24, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Potential secret"):
+        stager.verify_bundle_secret_free(secret_bundle)

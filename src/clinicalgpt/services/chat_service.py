@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
+from typing import TypedDict, Unpack
 
 from clinicalgpt.config.settings import ChatPersistenceConfig
 from clinicalgpt.providers.base import LLMProvider, ProviderNotReadyError
@@ -87,25 +88,20 @@ def _is_emergency_banner(safety: SafetyBanner) -> bool:
 
 
 def _build_citations_event(
-    passages: Sequence[RetrievedPassage],
-    full_answer: str,
-    keywords: list[str],
+    passages: Sequence[RetrievedPassage], full_answer: str, keywords: list[str]
 ) -> StreamEvent:
     """Build the SSE citations payload after grounding generated output."""
     citations, unverified_ids = _ground_citations(passages, full_answer)
-    return StreamEvent(
-        event="citations",
-        data={
-            "citations": [c.model_dump(mode="json") for c in citations],
-            "unverified_citation_ids": unverified_ids,
-            "search_keywords": keywords,
-        },
-    )
+    data = {
+        "citations": [c.model_dump(mode="json") for c in citations],
+        "unverified_citation_ids": unverified_ids,
+        "search_keywords": keywords,
+    }
+    return StreamEvent(event="citations", data=data)
 
 
 def _ground_citations(
-    passages: Sequence[RetrievedPassage],
-    answer: str,
+    passages: Sequence[RetrievedPassage], answer: str
 ) -> tuple[list[Citation], list[str]]:
     """Build provenance citations and separate verified from unverified IDs."""
     allowed_ids = [p.id for p in passages] + [p.pmid for p in passages if p.pmid]
@@ -132,54 +128,53 @@ def _format_passages_block(passages: Sequence[RetrievedPassage]) -> str:
     return "\n\n".join(f"[{p.id}] {p.title}\n{p.content}" for p in passages)
 
 
+class ChatServiceOptions(TypedDict, total=False):
+    """Typed optional dependencies and runtime flags for ChatService."""
+
+    retrieval_service: RetrievalService | None
+    term_service: TermService | None
+    chat_store: ChatStore | None
+    persistence_config: ChatPersistenceConfig | None
+    is_remote_mode: bool
+    search_web_default: bool
+    showcase_mode: bool
+    showcase_max_tokens: int
+    showcase_mock_fallback: bool
+    fallback_llm: LLMProvider | None
+
+
 class ChatService:
     """End-to-end safe clinical chat pipeline with opt-in retrieval and encrypted storage."""
 
-    def __init__(
-        self,
-        *,
-        llm: LLMProvider,
-        retrieval_service: RetrievalService | None = None,
-        term_service: TermService | None = None,
-        chat_store: ChatStore | None = None,
-        persistence_config: ChatPersistenceConfig | None = None,
-        is_remote_mode: bool = False,
-        search_web_default: bool = False,
-        showcase_mode: bool = False,
-        showcase_max_tokens: int = 512,
-        showcase_mock_fallback: bool = True,
-        fallback_llm: LLMProvider | None = None,
-    ) -> None:
+    def __init__(self, *, llm: LLMProvider, **options: Unpack[ChatServiceOptions]) -> None:
         """Initialize the chat orchestration service with providers and safety config."""
         self._llm = llm
-        self._retrieval = retrieval_service
-        self._terms = term_service
-        self._chat_store = chat_store
-        self._persistence_cfg = persistence_config or ChatPersistenceConfig()
-        self._is_remote_mode = is_remote_mode
-        self._search_web_default = search_web_default
-        self._showcase_mode = showcase_mode
-        self._showcase_max_tokens = showcase_max_tokens
-        self._showcase_mock_fallback = showcase_mock_fallback
-        self._fallback_llm = fallback_llm
-
-    @property
-    def _can_mock_fallback(self) -> bool:
-        """Return True when showcase runtime mock fallback is enabled."""
-        return self._showcase_mode and self._showcase_mock_fallback
+        self._retrieval = options.get("retrieval_service")
+        self._terms = options.get("term_service")
+        self._chat_store = options.get("chat_store")
+        self._persistence_cfg = options.get("persistence_config") or ChatPersistenceConfig()
+        self._is_remote_mode = options.get("is_remote_mode", False)
+        self._search_web_default = options.get("search_web_default", False)
+        self._showcase_mode = options.get("showcase_mode", False)
+        self._showcase_max_tokens = options.get("showcase_max_tokens", 512)
+        self._can_mock_fallback = self._showcase_mode and options.get(
+            "showcase_mock_fallback", True
+        )
+        self._fallback_llm = options.get("fallback_llm")
 
     def _get_fallback_llm(self) -> LLMProvider:
         """Return the configured or default simulated MockLLMProvider for fallback."""
         return self._fallback_llm or MockLLMProvider(
-            model_id="mock/clinicalgpt-llm",
-            backend_mode="mock_fallback",
+            model_id="mock/clinicalgpt-llm", backend_mode="mock_fallback"
         )
 
     def _effective_max_tokens(self, req: ChatRequest) -> int:
         """Clamp max_tokens to showcase_max_tokens when showcase_mode is active."""
-        if self._showcase_mode:
-            return min(req.max_tokens, self._showcase_max_tokens)
-        return req.max_tokens
+        return (
+            min(req.max_tokens, self._showcase_max_tokens)
+            if self._showcase_mode
+            else req.max_tokens
+        )
 
     def validate_showcase_input(self, req: ChatRequest) -> None:
         """Reject obvious PHI markers in query, context, or history in showcase mode."""
@@ -210,21 +205,16 @@ class ChatService:
 
     def _can_persist(self, principal: UserPrincipal, req: ChatRequest) -> bool:
         """Return True only when opt-in, config, store, and OIDC auth allow saving."""
-        if self._chat_store is None:
-            return False
-        return all(
-            (
-                req.persist,
-                self._persistence_cfg.enabled,
-                self._chat_store.is_persistent,
-                principal.auth_method == "oidc",
-            )
+        return (
+            self._chat_store is not None
+            and req.persist
+            and self._persistence_cfg.enabled
+            and self._chat_store.is_persistent
+            and principal.auth_method == "oidc"
         )
 
     def _build_messages(
-        self,
-        req: ChatRequest,
-        passages: Sequence[RetrievedPassage],
+        self, req: ChatRequest, passages: Sequence[RetrievedPassage]
     ) -> list[ChatMessage]:
         """Build structured system, history, wrapped context, and user messages."""
         messages: list[ChatMessage] = [ChatMessage(role="system", content=build_system_guard())]
@@ -249,11 +239,7 @@ class ChatService:
         return messages
 
     def _persist_turn(
-        self,
-        principal: UserPrincipal,
-        req: ChatRequest,
-        conversation_id: str,
-        answer: str,
+        self, principal: UserPrincipal, req: ChatRequest, conversation_id: str, answer: str
     ) -> bool:
         """Persist the completed user/assistant turn when persistence is permitted."""
         if not self._can_persist(principal, req) or self._chat_store is None:
@@ -295,14 +281,11 @@ class ChatService:
             if not self._can_mock_fallback:
                 raise
             logger.warning("showcase_retrieval_degraded", extra={"error_type": type(exc).__name__})
-            return (
-                [],
-                [],
-                [
-                    "Medical literature retrieval is temporarily unavailable; "
-                    "answering without external citations."
-                ],
+            notice = (
+                "Medical literature retrieval is temporarily unavailable; "
+                "answering without external citations."
             )
+            return [], [], [notice]
         return keywords, passages, []
 
     async def _extract_optional_terms(self, query: str) -> tuple[list[MedicalEntity], list[str]]:
@@ -339,31 +322,29 @@ class ChatService:
             latency_ms=int((time.monotonic() - started) * 1000),
         )
 
-    def _build_meta_event(
+    def _opening_events(
         self,
-        rid: str,
-        conversation_id: str,
+        meta_ids: tuple[str, str],
+        safety: SafetyBanner,
         *,
         model_id: str | None = None,
         backend_mode: str | None = None,
-    ) -> StreamEvent:
-        """Construct the opening SSE metadata event."""
-        return StreamEvent(
-            event="meta",
-            data={
-                "request_id": rid,
-                "conversation_id": conversation_id,
-                "model_id": model_id or self._llm.model_id,
-                "backend_mode": backend_mode or self._llm.backend_mode,
-            },
+    ) -> tuple[StreamEvent, StreamEvent]:
+        """Construct the opening meta and safety SSE events."""
+        rid, conversation_id = meta_ids
+        meta_data = {
+            "request_id": rid,
+            "conversation_id": conversation_id,
+            "model_id": model_id or self._llm.model_id,
+            "backend_mode": backend_mode or self._llm.backend_mode,
+        }
+        return (
+            StreamEvent(event="meta", data=meta_data),
+            StreamEvent(event="safety", data=safety.model_dump(mode="json")),
         )
 
     async def _generate_with_fallback(
-        self,
-        messages: Sequence[ChatMessage],
-        *,
-        max_tokens: int,
-        temperature: float,
+        self, messages: Sequence[ChatMessage], *, max_tokens: int, temperature: float
     ) -> tuple[str, str, str, list[str]]:
         """Generate completion via primary LLM, falling back to mock in showcase mode."""
         try:
@@ -381,48 +362,71 @@ class ChatService:
             )
             return answer, fallback.model_id, fallback.backend_mode, [_SIMULATED_FALLBACK_NOTICE]
 
-    async def _stream_emergency_events(
-        self,
-        req: ChatRequest,
-        principal: UserPrincipal,
-        safety: SafetyBanner,
-        meta: tuple[str, float],
-    ) -> AsyncIterator[StreamEvent]:
-        """Yield emergency delta and done SSE events and persist turn when allowed."""
-        conversation_id, started = meta
-        answer = safety.emergency_guidance or ""
-        yield StreamEvent(event="delta", data={"text": answer})
-        persisted = self._persist_turn(principal, req, conversation_id, answer)
-        yield StreamEvent(
-            event="done",
-            data={"persisted": persisted, "latency_ms": int((time.monotonic() - started) * 1000)},
-        )
-
     async def _stream_fallback_events(
         self,
         messages: Sequence[ChatMessage],
-        *,
-        max_tokens: int,
-        temperature: float,
+        req: ChatRequest,
         meta_ids: tuple[str, str],
         safety: SafetyBanner,
         parts: list[str],
     ) -> AsyncIterator[StreamEvent]:
         """Stream simulated mock completion after pre-delta primary provider failure."""
-        rid, conversation_id = meta_ids
         fallback = self._get_fallback_llm()
-        yield self._build_meta_event(
-            rid,
-            conversation_id,
-            model_id=fallback.model_id,
-            backend_mode=fallback.backend_mode,
-        )
-        yield StreamEvent(event="safety", data=safety.model_dump(mode="json"))
+        for opening in self._opening_events(
+            meta_ids, safety, model_id=fallback.model_id, backend_mode=fallback.backend_mode
+        ):
+            yield opening
         async for delta in fallback.stream(
-            messages, max_tokens=max_tokens, temperature=temperature
+            messages, max_tokens=self._effective_max_tokens(req), temperature=req.temperature
         ):
             parts.append(delta)
             yield StreamEvent(event="delta", data={"text": delta})
+
+    async def _handle_provider_not_ready(
+        self,
+        exc: ProviderNotReadyError,
+        *,
+        meta_emitted: bool,
+        context: tuple[ChatRequest, Sequence[ChatMessage], tuple[str, str], SafetyBanner],
+        buffers: tuple[list[str], list[str]],
+    ) -> AsyncIterator[StreamEvent]:
+        """Fallback to simulated mock streaming before first delta or emit SSE error."""
+        req, messages, meta_ids, safety = context
+        parts, fallback_warnings = buffers
+        if not meta_emitted and self._can_mock_fallback:
+            logger.warning("showcase_llm_stream_fallback")
+            fallback_warnings.append(_SIMULATED_FALLBACK_NOTICE)
+            async for event in self._stream_fallback_events(messages, req, meta_ids, safety, parts):
+                yield event
+            return
+        logger.error("chat_stream_failed", extra={"error_type": type(exc).__name__})
+        message = (
+            "Streaming response interrupted; partial output may be incomplete."
+            if meta_emitted
+            else "Streaming response failed"
+        )
+        yield StreamEvent(event="error", data={"code": "provider_error", "message": message})
+
+    async def _iter_primary_llm_stream(
+        self,
+        context: tuple[ChatRequest, Sequence[ChatMessage], tuple[str, str], SafetyBanner],
+        parts: list[str],
+        emitted_flag: list[bool],
+    ) -> AsyncIterator[StreamEvent]:
+        """Yield primary LLM opening events and deltas, recording whether meta was emitted."""
+        req, messages, meta_ids, safety = context
+        async for delta in self._llm.stream(
+            messages, max_tokens=self._effective_max_tokens(req), temperature=req.temperature
+        ):
+            if not emitted_flag[0]:
+                for opening in self._opening_events(meta_ids, safety):
+                    yield opening
+                emitted_flag[0] = True
+            parts.append(delta)
+            yield StreamEvent(event="delta", data={"text": delta})
+        if not emitted_flag[0]:
+            for opening in self._opening_events(meta_ids, safety):
+                yield opening
 
     async def _stream_llm_deltas(
         self,
@@ -435,49 +439,23 @@ class ChatService:
         fallback_warnings: list[str],
     ) -> AsyncIterator[StreamEvent]:
         """Stream LLM deltas (deferring meta until first delta) with pre-delta fallback."""
-        rid, conversation_id = meta_ids
-        max_tokens = self._effective_max_tokens(req)
-        meta_emitted = False
+        context = (req, messages, meta_ids, safety)
+        emitted_flag = [False]
         try:
-            async for delta in self._llm.stream(
-                messages, max_tokens=max_tokens, temperature=req.temperature
-            ):
-                if not meta_emitted:
-                    yield self._build_meta_event(rid, conversation_id)
-                    yield StreamEvent(event="safety", data=safety.model_dump(mode="json"))
-                    meta_emitted = True
-                parts.append(delta)
-                yield StreamEvent(event="delta", data={"text": delta})
-            if not meta_emitted:
-                yield self._build_meta_event(rid, conversation_id)
-                yield StreamEvent(event="safety", data=safety.model_dump(mode="json"))
+            async for event in self._iter_primary_llm_stream(context, parts, emitted_flag):
+                yield event
         except ProviderNotReadyError as exc:
-            if not meta_emitted and self._can_mock_fallback:
-                logger.warning("showcase_llm_stream_fallback")
-                fallback_warnings.append(_SIMULATED_FALLBACK_NOTICE)
-                async for event in self._stream_fallback_events(
-                    messages,
-                    max_tokens=max_tokens,
-                    temperature=req.temperature,
-                    meta_ids=meta_ids,
-                    safety=safety,
-                    parts=parts,
-                ):
-                    yield event
-                return
-            logger.error("chat_stream_failed", extra={"error_type": type(exc).__name__})
-            message = (
-                "Streaming response interrupted; partial output may be incomplete."
-                if meta_emitted
-                else "Streaming response failed"
-            )
-            yield StreamEvent(event="error", data={"code": "provider_error", "message": message})
+            async for event in self._handle_provider_not_ready(
+                exc,
+                meta_emitted=emitted_flag[0],
+                context=context,
+                buffers=(parts, fallback_warnings),
+            ):
+                yield event
         except Exception as exc:
             logger.error("chat_stream_failed", extra={"error_type": type(exc).__name__})
-            yield StreamEvent(
-                event="error",
-                data={"code": "provider_error", "message": "Streaming response failed"},
-            )
+            err_data = {"code": "provider_error", "message": "Streaming response failed"}
+            yield StreamEvent(event="error", data=err_data)
 
     async def _build_done_event(
         self,
@@ -491,22 +469,16 @@ class ChatService:
         full_answer, prior_warnings = completion
         medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
         persisted = self._persist_turn(principal, req, conversation_id, full_answer)
-        return StreamEvent(
-            event="done",
-            data={
-                "persisted": persisted,
-                "latency_ms": int((time.monotonic() - started) * 1000),
-                "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
-                "capability_warnings": prior_warnings + capability_warnings,
-            },
-        )
+        data = {
+            "persisted": persisted,
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "medical_terms": [t.model_dump(mode="json") for t in medical_terms],
+            "capability_warnings": prior_warnings + capability_warnings,
+        }
+        return StreamEvent(event="done", data=data)
 
     async def handle_chat(
-        self,
-        req: ChatRequest,
-        *,
-        principal: UserPrincipal,
-        request_id: str | None = None,
+        self, req: ChatRequest, *, principal: UserPrincipal, request_id: str | None = None
     ) -> ChatResponse:
         """Execute a complete non-streaming chat turn with safety and citation checks."""
         self.validate_showcase_input(req)
@@ -524,9 +496,7 @@ class ChatService:
         keywords, passages, search_warnings = await self._prepare_context(req)
         messages = self._build_messages(req, passages)
         answer, model_id, backend_mode, fallback_warnings = await self._generate_with_fallback(
-            messages,
-            max_tokens=self._effective_max_tokens(req),
-            temperature=req.temperature,
+            messages, max_tokens=self._effective_max_tokens(req), temperature=req.temperature
         )
         citations, unverified_ids = _ground_citations(passages, answer)
         medical_terms, capability_warnings = await self._extract_optional_terms(req.query)
@@ -548,11 +518,7 @@ class ChatService:
         )
 
     async def stream_chat(
-        self,
-        req: ChatRequest,
-        *,
-        principal: UserPrincipal,
-        request_id: str | None = None,
+        self, req: ChatRequest, *, principal: UserPrincipal, request_id: str | None = None
     ) -> AsyncIterator[StreamEvent]:
         """Yield structured SSE events for safety checks, tokens, citations, and completion."""
         self.validate_showcase_input(req)
@@ -563,12 +529,13 @@ class ChatService:
         )
 
         if _is_emergency_banner(safety):
-            yield self._build_meta_event(rid, conversation_id)
-            yield StreamEvent(event="safety", data=safety.model_dump(mode="json"))
-            async for event in self._stream_emergency_events(
-                req, principal, safety, (conversation_id, started)
-            ):
-                yield event
+            for opening in self._opening_events((rid, conversation_id), safety):
+                yield opening
+            answer = safety.emergency_guidance or ""
+            yield StreamEvent(event="delta", data={"text": answer})
+            persisted = self._persist_turn(principal, req, conversation_id, answer)
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            yield StreamEvent(event="done", data={"persisted": persisted, "latency_ms": elapsed_ms})
             return
 
         keywords, passages, search_warnings = await self._prepare_context(req)

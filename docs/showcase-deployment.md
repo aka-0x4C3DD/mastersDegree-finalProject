@@ -41,7 +41,7 @@ uv run --no-sync python scripts/build_pages.py --out-dir dist/pages
 
 - **Hardware tier:** Hugging Face Spaces `cpu-basic` (2 vCPU, 16 GB RAM, 50 GB disk, **₹0/month**).
 - **48-hour inactivity sleep:** Free-tier Spaces automatically sleep after 48 hours without HTTP traffic. The first visitor after sleep triggers a cold container wake (~15–60 seconds).
-- **Container hardening:** The Space `Dockerfile` mirrors the root [`Dockerfile`](../Dockerfile) (`python:3.15-slim-trixie` builder + digest-pinned `cgr.dev/chainguard/python` Wolfi runtime, UID/GID `65532:65532`, zero shells/`pip`/`ensurepip`, zero baked secrets) and listens on `app_port: 8000` behind HF's TLS reverse proxy (`--proxy-headers --forwarded-allow-ips *`).
+- **Container hardening:** [`scripts/stage_hf_space.py`](../scripts/stage_hf_space.py) derives the Space `Dockerfile` directly from the root [`Dockerfile`](../Dockerfile) SSOT (`python:3.15-slim-trixie` builder + digest-pinned `cgr.dev/chainguard/python` Wolfi runtime, UID/GID `65532:65532`, zero shells/`pip`/`ensurepip`, zero baked secrets), injecting showcase `ENV` defaults and `--proxy-headers --forwarded-allow-ips *` for `app_port: 8000` behind HF's TLS reverse proxy.
 
 ### Free OIDC Provider Setup (Auth0 Free Plan)
 

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Response, status
 
 from clinicalgpt import __version__
@@ -22,6 +24,28 @@ async def health_live() -> LivenessResponse:
     return LivenessResponse(status="ok")
 
 
+def _required_providers_ready(provider_flags: dict[str, bool], settings: Settings) -> bool:
+    """Return True when providers required for the configured execution mode are ready."""
+    if not provider_flags.get("llm", False):
+        return False
+    if settings.execution_mode == ExecutionMode.HF_ROUTER:
+        return True
+    return provider_flags.get("ocr", False)
+
+
+def _compute_readiness(
+    provider_flags: dict[str, bool],
+    settings: Settings,
+) -> tuple[Literal["ready", "degraded", "not_ready"], bool]:
+    """Compute readiness label and whether HTTP 503 should be returned."""
+    all_ready = bool(provider_flags) and all(provider_flags.values())
+    if settings.showcase_mode and settings.showcase_mock_fallback:
+        return ("ready" if all_ready else "degraded"), False
+    if not _required_providers_ready(provider_flags, settings):
+        return "not_ready", True
+    return ("ready" if all_ready else "degraded"), False
+
+
 @router.get("/ready", response_model=ReadinessResponse)
 async def health_ready(
     response: Response,
@@ -31,25 +55,10 @@ async def health_ready(
     """Readiness probe returning HTTP 503 when any required provider is unready."""
     health_map = await providers.probe_health()
     provider_flags = {name: item.ready for name, item in health_map.items()}
-    all_ready = all(provider_flags.values()) if provider_flags else False
-
-    if settings.showcase_mode and settings.showcase_mock_fallback:
-        return ReadinessResponse(
-            status="ready" if all_ready else "degraded",
-            providers=provider_flags,
-        )
-
-    required_ready = (
-        provider_flags.get("llm", False)
-        if settings.execution_mode == ExecutionMode.HF_ROUTER
-        else provider_flags.get("llm", False) and provider_flags.get("ocr", False)
-    )
-    if not required_ready:
+    readiness_status, is_unready = _compute_readiness(provider_flags, settings)
+    if is_unready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return ReadinessResponse(status="not_ready", providers=provider_flags)
-    if not all_ready:
-        return ReadinessResponse(status="degraded", providers=provider_flags)
-    return ReadinessResponse(status="ready", providers=provider_flags)
+    return ReadinessResponse(status=readiness_status, providers=provider_flags)
 
 
 @router.get("/info", dependencies=[Depends(get_current_principal)])
